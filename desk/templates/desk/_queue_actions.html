@@ -1,0 +1,2 @@
+<div class="qa">{% if t.status == 'submitted' %}<form method="post" action="{% url 'term_action' t.pk 'uploaded' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><button class="btn small">Uploaded</button></form>{% endif %}
+<form method="post" action="{% url 'term_action' t.pk 'issued' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><input name="policy_number" placeholder="Policy #" size="11" required><button class="btn small ghost">Issued</button></form></div>

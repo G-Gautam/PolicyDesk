@@ -1,0 +1,9 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}Brokers{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between;align-items:center"><div><h1>Brokers</h1><p class="sub">Names, aliases and pay rates. Owners get 75%; producers head office knows get head office's rate on each line; everyone else gets their rate here.</p></div>
+<a class="btn" href="{% url 'broker_new' %}">Add broker</a></div>
+<div class="tablecard"><table><thead><tr><th>Name</th><th>Role</th><th class="num">Rate now</th><th>Head office name</th><th class="num">Open policies</th><th>Login</th><th>Status</th></tr></thead><tbody>
+{% for b in rows %}<tr><td><a href="{% url 'broker_edit' b.pk %}">{{ b.name }}</a></td><td>{{ b.get_role_display }}</td><td class="num">{{ b.current_rate|pct|default:"—" }}</td><td>{{ b.ho_producer_name|default:"" }}</td><td class="num">{{ b.open }}</td><td>{{ b.user.username|default:"" }}</td><td>{% if b.active %}<span class="pill pill-ok">Active</span>{% else %}<span class="pill pill-muted">Inactive</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

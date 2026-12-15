@@ -1,0 +1,67 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}{{ t.policy.client.name }}{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between;align-items:flex-start">
+<div><h1>{{ t.policy.client.name }}</h1>
+<p class="sub">{{ t.policy.line }}{% if t.policy.insurer %} · {{ t.policy.insurer }}{% endif %} · {{ t.policy.policy_number|default:"no policy # yet" }} · {% status_pill t %}</p></div>
+<div class="actions">
+  {% if can_edit %}<a class="btn ghost" href="{% url 'term_edit' t.pk %}">Edit</a>{% endif %}
+  {% if t.status == 'paid' or t.status == 'issued' %}<a class="btn ghost" href="{% url 'intake_new' %}?from={{ t.pk }}">Add next term</a>{% endif %}
+</div></div>
+
+<div class="row">
+<div class="card grow"><dl class="kv">
+  <dt>Broker</dt><dd>{{ t.broker|default:"—" }}</dd>
+  <dt>Type</dt><dd>{{ t.get_kind_display }}</dd>
+  <dt>Term</dt><dd>{{ t.term_start|date:"M j, Y" }} to {{ t.term_end|date:"M j, Y" }}</dd>
+  <dt>Payroll month</dt><dd>{{ t.intake_month|date:"F Y" }}</dd>
+  <dt>Premium</dt><dd>{{ t.premium|money|default:"—" }}{% if t.status == 'paid' %} <span class="muted small">(head office's)</span>{% endif %}</dd>
+  <dt>Commission rate</dt><dd>{{ t.commission_rate|pct|default:"—" }}</dd>
+  {% if t.policy.client.customer_number %}<dt>Customer #</dt><dd>{{ t.policy.client.customer_number }}</dd>{% endif %}
+  {% if t.renewal_of %}<dt>Renews</dt><dd><a href="{% url 'term_detail' t.renewal_of.pk %}">{{ t.renewal_of.term_start|date:"M Y" }} term</a></dd>{% endif %}
+  {% if t.paid_statement %}<dt>Paid on</dt><dd>{% if is_office %}<a href="{% url 'statement_detail' t.paid_statement.pk %}">{{ t.paid_statement.label }} statement</a>{% else %}{{ t.paid_statement.label }} statement{% endif %}</dd>{% endif %}
+  {% if t.notes %}<dt>Notes</dt><dd>{{ t.notes|linebreaksbr }}</dd>{% endif %}
+  {% if t.source_ref %}<dt>Imported from</dt><dd class="muted">{{ t.source_ref }}</dd>{% endif %}
+</dl></div>
+
+<div class="card" style="min-width:300px">
+  <h3 style="margin-top:0">Progress</h3>
+  <ul class="timeline">
+    {% if t.source == 'import' %}<li>Imported from the AR sheet</li>
+    {% elif t.source == 'statement' %}<li>Added from head office's statement</li>
+    {% elif t.status == 'expected' %}<li>Renewal expected {{ t.term_start|date:"M j, Y" }}</li>
+    {% else %}<li>Added {{ t.submitted_at|date:"M j, Y" }}{% if t.submitted_by %} by {{ t.submitted_by.get_full_name|default:t.submitted_by.username }}{% endif %}</li>{% endif %}
+    {% if t.uploaded_at %}<li>Uploaded {{ t.uploaded_at|date:"M j, Y" }}{% if t.uploaded_by %} by {{ t.uploaded_by.get_full_name|default:t.uploaded_by.username }}{% endif %}</li>{% endif %}
+    {% if t.policy.policy_number and t.status != 'submitted' %}<li>Policy # {{ t.policy.policy_number }}</li>{% endif %}
+    {% if t.paid_statement %}<li>Paid on the {{ t.paid_statement.label }} statement</li>{% endif %}
+    {% if t.status == 'lost' or t.status == 'cancelled' %}<li>{{ t.get_status_display }}</li>{% endif %}
+  </ul>
+  {% if is_office %}<div style="margin-top:12px" class="actions">
+    {% if t.status == 'submitted' or t.status == 'expected' %}
+      <form method="post" action="{% url 'term_action' t.pk 'uploaded' %}" class="inline">{% csrf_token %}<button class="btn small">Mark uploaded</button></form>{% endif %}
+    {% if t.is_open %}
+      <form method="post" action="{% url 'term_action' t.pk 'issued' %}" class="inline actions">{% csrf_token %}{{ number_form.policy_number }}<button class="btn small ghost">Save policy #</button></form>
+      <form method="post" action="{% url 'term_action' t.pk 'lost' %}" class="inline">{% csrf_token %}<button class="btn small danger">Lost</button></form>
+      <form method="post" action="{% url 'term_action' t.pk 'cancelled' %}" class="inline">{% csrf_token %}<button class="btn small danger">Cancelled</button></form>
+    {% endif %}
+    {% if is_owner and t.status == 'lost' or is_owner and t.status == 'cancelled' %}
+      <form method="post" action="{% url 'term_action' t.pk 'reopen' %}" class="inline">{% csrf_token %}<button class="btn small ghost">Reopen</button></form>{% endif %}
+  </div>{% endif %}
+  {% if t.status == 'submitted' and can_edit %}
+    <form method="post" action="{% url 'term_action' t.pk 'withdraw' %}" style="margin-top:10px" onsubmit="return confirm('Withdraw this policy from the upload queue?')">{% csrf_token %}<button class="btn small danger">Withdraw</button></form>{% endif %}
+</div>
+</div>
+
+<h2>Head office statement lines</h2>
+<div class="tablecard"><table><thead><tr><th>Statement</th><th>Txn</th><th>Effective</th><th>Policy #</th><th class="num">Premium</th><th class="num">Rate</th><th class="num">Commission</th>{% if is_office %}<th>Bucket</th>{% endif %}<th>Paid to</th><th class="num">Broker pay</th></tr></thead><tbody>
+{% for l in lines %}<tr><td>{% if is_office %}<a href="{% url 'statement_lines' l.statement.pk %}?q={{ l.invoice }}">{{ l.statement.label }}</a>{% else %}{{ l.statement.label }}{% endif %}</td><td>{{ l.txn }}</td><td>{{ l.eff|date:"M j, Y" }}</td><td>{{ l.policy_number }}</td>
+<td class="num">{{ l.premium|money }}</td><td class="num">{{ l.broker_pct }}%</td><td class="num">{{ l.total_commission|money }}</td>{% if is_office %}<td>{% bucket_pill l.bucket l.get_bucket_display %}</td>{% endif %}<td>{{ l.broker|default:"—" }}</td><td class="num {% if l.producer_pay|neg %}negv{% endif %}">{{ l.producer_pay|money }}</td></tr>
+{% empty %}<tr><td colspan="10" class="empty">Not on a head office statement yet.</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>All terms of this policy</h2>
+<div class="tablecard"><table><thead><tr><th>Term</th><th>Type</th><th>Broker</th><th>Payroll month</th><th class="num">Premium</th><th>Status</th></tr></thead><tbody>
+{% for c in chain %}<tr {% if c.pk == t.pk %}style="background:var(--accent-2)"{% endif %}><td><a href="{% url 'term_detail' c.pk %}">{{ c.term_start|date:"M j, Y" }}</a></td><td>{{ c.kind }}</td><td>{{ c.broker|default:"—" }}</td><td>{{ c.intake_month|date:"M Y" }}</td><td class="num">{{ c.premium|money }}</td><td>{% status_pill c %}</td></tr>{% endfor %}
+</tbody></table></div>
+
+{% if events and is_office %}<h2>History</h2><div class="card small">{% for e in events %}<div>{{ e.at|date:"M j, Y H:i" }} · {{ e.user|default:"system" }} · {{ e.action }}{% if e.detail %} · <span class="muted">{{ e.detail }}</span>{% endif %}</div>{% endfor %}</div>{% endif %}
+{% endblock %}

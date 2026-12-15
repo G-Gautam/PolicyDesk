@@ -1,0 +1,33 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Policy desk{% endblock %} · All-Risks Orangeville</title>
+<link rel="stylesheet" href="{% static 'desk/app.css' %}"></head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="{% url 'home' %}">Policy desk<small>All-Risks Orangeville</small></a>
+  {% if user.is_authenticated %}{% with n=request.resolver_match.url_name %}
+  <nav class="main">
+    <a href="{% url 'home' %}" class="{% if n == 'home' %}on{% endif %}">Home</a>
+    <a href="{% url 'policy_list' %}" class="{% if n == 'policy_list' or n == 'term_detail' %}on{% endif %}">Policies</a>
+    <a href="{% url 'intake_new' %}" class="{% if n == 'intake_new' %}on{% endif %}">Add policy</a>
+    {% if is_office %}
+    <a href="{% url 'upload_queue' %}" class="{% if n == 'upload_queue' %}on{% endif %}">Upload queue</a>
+    <a href="{% url 'renewals' %}" class="{% if n == 'renewals' %}on{% endif %}">Renewals</a>
+    <a href="{% url 'statement_list' %}" class="{% if 'statement' in n %}on{% endif %}">Payroll</a>
+    {% endif %}
+    {% if my_broker %}<a href="{% url 'my_statements' %}" class="{% if n == 'my_statements' %}on{% endif %}">My statements</a>{% endif %}
+    {% if is_owner %}
+    <a href="{% url 'broker_list' %}" class="{% if 'broker' in n %}on{% endif %}">Brokers</a>
+    <a href="{% url 'people' %}" class="{% if n == 'people' %}on{% endif %}">People</a>
+    <a href="{% url 'audit_log' %}" class="{% if n == 'audit_log' %}on{% endif %}">Activity</a>
+    {% endif %}
+  </nav>
+  <div class="who">{{ user.get_full_name|default:user.username }}
+    <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Sign out</button></form></div>
+  {% endwith %}{% endif %}
+</div></header>
+<main class="wrap">
+  {% if messages %}<ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+</body></html>

@@ -1,0 +1,9 @@
+{% extends 'desk/base.html' %}
+{% block title %}Activity{% endblock %}
+{% block content %}
+<h1>Activity</h1><p class="sub">Every change made in the app, newest first.</p>
+<div class="tablecard"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>On</th><th>Detail</th></tr></thead><tbody>
+{% for e in page.object_list %}<tr><td class="small">{{ e.at|date:"M j, Y H:i" }}</td><td>{{ e.user|default:"system" }}</td><td>{{ e.action }}</td><td class="small">{% if e.object_type == 'PolicyTerm' %}<a href="{% url 'term_detail' e.object_id %}">policy</a>{% elif e.object_type == 'Statement' %}<a href="{% url 'statement_detail' e.object_id %}">statement</a>{% else %}{{ e.object_type }}{% endif %}</td><td class="small muted">{{ e.detail|truncatechars:160 }}</td></tr>
+{% empty %}<tr><td colspan="5" class="empty">Nothing yet.</td></tr>{% endfor %}</tbody></table></div>
+{% include 'desk/_pager.html' %}
+{% endblock %}

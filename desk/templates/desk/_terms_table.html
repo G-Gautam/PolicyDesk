@@ -1,0 +1,9 @@
+{% load desk_tags %}<div class="tablecard"><table>
+<thead><tr><th>Client</th><th>Line</th><th>Insurer</th>{% if not queue %}<th>Policy #</th>{% endif %}<th>Type</th><th>Start</th>{% if show_broker %}<th>Broker</th>{% endif %}<th>Month</th><th class="num">Premium</th>{% if not queue %}<th>Status</th>{% endif %}{% if actions %}<th></th>{% endif %}</tr></thead>
+<tbody>{% for t in rows %}<tr>
+<td><a href="{% url 'term_detail' t.pk %}">{{ t.policy.client.name }}</a>{% if t.policy.client.customer_number %} <span class="muted small">#{{ t.policy.client.customer_number }}</span>{% endif %}</td>
+<td>{{ t.policy.line }}</td><td>{{ t.policy.insurer|default:"" }}</td>{% if not queue %}<td>{{ t.policy.policy_number|default:"—" }}</td>{% endif %}
+<td>{{ t.kind }}</td><td class="nowrap">{{ t.term_start|date:"M j, Y" }}</td>{% if show_broker %}<td>{{ t.broker|default:"—" }}</td>{% endif %}
+<td class="nowrap">{{ t.intake_month|date:"M Y" }}</td><td class="num">{{ t.premium|money }}</td>{% if not queue %}<td>{% status_pill t %}</td>{% endif %}
+{% if actions %}<td class="nowrap">{% include actions %}</td>{% endif %}
+</tr>{% empty %}<tr><td colspan="11" class="empty">Nothing here.</td></tr>{% endfor %}</tbody></table></div>

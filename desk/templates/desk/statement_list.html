@@ -1,0 +1,13 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}Payroll{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between;align-items:center"><div><h1>Payroll</h1><p class="sub">One head office statement a month. Import it, check the exceptions, approve, then send the statements.</p></div>
+{% if is_owner %}<a class="btn" href="{% url 'statement_upload' %}">Import a statement</a>{% endif %}</div>
+<div class="tablecard"><table><thead><tr><th>Month</th><th>Lines</th><th class="num">Commission</th><th class="num">Broker pay</th><th class="num">Branch keeps</th><th class="num">Held</th><th class="num">Transfer</th><th>Status</th></tr></thead><tbody>
+{% for x in rows %}<tr><td><a href="{% url 'statement_detail' x.s.pk %}">{{ x.s.label }}</a></td>
+<td class="small">{% for k, v in x.counts.items %}{% bucket_pill k %} {{ v }} {% endfor %}</td>
+<td class="num">{{ x.r.commission|money }}</td><td class="num">{{ x.r.broker_pay|money }}</td><td class="num">{{ x.r.house_keep|money }}</td>
+<td class="num">{{ x.r.held|money }}{% if x.held %} <span class="muted small">({{ x.held }})</span>{% endif %}</td><td class="num">{{ x.s.transfer_total|money }}</td>
+<td>{% if x.s.is_approved %}<span class="pill pill-ok">Approved</span>{% else %}<span class="pill pill-warn">Open</span>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="8" class="empty">No statements yet.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

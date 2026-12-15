@@ -1,0 +1,10 @@
+{% extends 'desk/base.html' %}
+{% block title %}Add policy{% endblock %}
+{% block content %}
+<h1>{% if renew_of %}Next term for {{ renew_of.policy.client.name }}{% else %}Add a policy to upload{% endif %}</h1>
+<p class="sub">It goes to the office's upload queue. Once head office pays it, it is marked paid automatically.</p>
+<form method="post" class="card form" style="max-width:760px">{% csrf_token %}
+<div class="grid2">{% include 'desk/_form.html' with form=form %}</div>
+<div class="actions"><button class="btn">Add to upload queue</button><a href="{% url 'policy_list' %}">Cancel</a></div>
+</form>
+{% endblock %}

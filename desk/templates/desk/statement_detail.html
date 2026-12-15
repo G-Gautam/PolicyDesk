@@ -1,0 +1,65 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}{{ s.label }} payroll{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between;align-items:flex-start">
+<div><h1>{{ s.label }} payroll</h1>
+<p class="sub">{% if s.is_approved %}<span class="pill pill-ok">Approved</span> {{ s.approved_at|date:"M j, Y" }} by {{ s.approved_by.get_full_name|default:s.approved_by.username }}{% else %}<span class="pill pill-warn">Open</span> imported {{ s.imported_at|date:"M j, Y" }}{% endif %}{% if s.paid_on %} · brokers paid {{ s.paid_on|date:"M j, Y" }}{% endif %} · <a href="{% url 'statement_pdf' s.pk %}">head office PDF</a></p></div>
+<div class="actions">
+  <a class="btn ghost" href="{% url 'statement_exceptions' s.pk %}">Exceptions{% if counts.D %} ({{ counts.D }} held){% endif %}</a>
+  <a class="btn ghost" href="{% url 'statement_lines' s.pk %}">All lines</a>
+  {% if not s.is_approved %}
+    <form method="post" action="{% url 'statement_rematch' s.pk %}" class="inline">{% csrf_token %}<button class="btn ghost">Match again</button></form>
+    {% if is_owner %}<form method="post" action="{% url 'statement_approve' s.pk %}" class="inline" onsubmit="return confirm('Approve {{ s.label }}? Matched policies are marked paid and broker statements are built. This can\'t be undone here.')">{% csrf_token %}<button class="btn">Approve payroll</button></form>{% endif %}
+  {% else %}
+    <a class="btn" href="{% url 'statements_zip' s.pk %}">Download all statements (ZIP)</a>
+    {% if is_owner %}<form method="post" action="{% url 'statement_email' s.pk %}" class="inline" onsubmit="return confirm('Email every broker their {{ s.label }} statement?')">{% csrf_token %}<button class="btn ghost">Email to brokers</button></form>
+    <form method="post" action="{% url 'statement_rebuild' s.pk %}" class="inline">{% csrf_token %}<button class="btn ghost">Rebuild PDFs</button></form>{% endif %}
+  {% endif %}
+</div></div>
+
+<div class="row">
+<div class="card grow">
+  <h3 style="margin-top:0">Where the commission went</h3>
+  <div class="check"><span>Commission on the statement (branch's 75%)</span><span>{{ r.commission|money }}</span></div>
+  <div class="check"><span>Paid to brokers</span><span>{{ r.broker_pay|money }}</span></div>
+  <div class="check"><span>Kept by the branch</span><span>{{ r.house_keep|money }}</span></div>
+  <div class="check"><span>Held: no broker found</span><span>{{ r.held|money }}</span></div>
+  <div class="check total"><span>{% if r.split_ok %}<span class="pill pill-ok">Adds up</span>{% else %}<span class="pill pill-bad">Doesn't add up</span>{% endif %}</span><span>{{ r.split_total|money }}</span></div>
+</div>
+<div class="card grow">
+  <h3 style="margin-top:0">Head office transfer</h3>
+  <div class="check"><span>Commission</span><span>{{ r.commission|money }}</span></div>
+  <div class="check"><span>Overrides</span><span>{{ r.overrides|money }}</span></div>
+  <div class="check"><span>AR charge-backs</span><span>-{{ r.ar|money }}</span></div>
+  <div class="check"><span>E&amp;O premium</span><span>-{{ r.eo|money }}</span></div>
+  <div class="check"><span>VOIP</span><span>-{{ r.voip|money }}</span></div>
+  {% if r.other %}<div class="check"><span>Other</span><span>-{{ r.other|money }}</span></div>{% endif %}
+  <div class="check total"><span>Works out to {{ r.expected_transfer|money }} · statement says {{ r.transfer|money }}</span><span>{% if r.transfer_ok %}<span class="pill pill-ok">Matches</span>{% else %}<span class="pill pill-bad">Off by {{ r.transfer_diff|money }}</span>{% endif %}</span></div>
+  {% if is_owner and not s.is_approved %}<details style="margin-top:10px"><summary class="small">Edit these figures</summary>
+  <form method="post" action="{% url 'statement_figures' s.pk %}" class="form" style="margin-top:10px">{% csrf_token %}<div class="grid2">{% include 'desk/_form.html' with form=figures %}</div><button class="btn small">Save</button></form></details>{% endif %}
+</div>
+</div>
+
+<h2>Lines by outcome</h2>
+<div class="tablecard"><table><thead><tr><th>Outcome</th><th class="num">Lines</th><th class="num">Commission</th><th class="num">Broker pay</th><th></th></tr></thead><tbody>
+{% for code, label in buckets %}{% with b=by_bucket|get:code %}{% if b.n %}<tr><td>{% bucket_pill code %} {{ label }}</td><td class="num">{{ b.n }}</td><td class="num">{{ b.c|money }}</td><td class="num">{{ b.p|money }}</td><td><a href="{% url 'statement_lines' s.pk %}?bucket={{ code }}">See lines</a></td></tr>{% endif %}{% endwith %}{% endfor %}
+</tbody></table></div>
+
+<h2>Pay by broker</h2>
+<div class="tablecard"><table><thead><tr><th>Broker</th><th class="num">Lines</th><th class="num">Commission pay</th><th class="num">Adjustments</th><th class="num">Net</th><th></th></tr></thead><tbody>
+{% for x in totals %}<tr><td>{{ x.broker }}{% if x.broker.role == 'owner' %} <span class="muted small">owner</span>{% endif %}</td><td class="num">{{ x.lines }}</td><td class="num">{{ x.pay|money }}</td><td class="num">{% if x.adjustments %}{{ x.adjustments|money }}{% endif %}</td>
+<td class="num {% if x.net|neg %}negv{% endif %}"><b>{{ x.net|money }}</b>{% if x.net|neg %} <span class="pill pill-bad">owes; deduct later</span>{% endif %}</td>
+<td class="small">{% with bs=broker_statements|get:x.broker.pk %}{% if bs %}<a href="{% url 'broker_statement_pdf' bs.pk %}">Statement PDF</a> · {% endif %}{% endwith %}<a href="{% url 'statement_lines' s.pk %}?broker={{ x.broker.pk }}">Lines</a></td></tr>
+{% empty %}<tr><td colspan="6" class="empty">No pay yet.</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>Adjustments</h2>
+<div class="tablecard"><table><thead><tr><th>Broker</th><th>Kind</th><th>Description</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+{% for a in adjustments %}<tr><td>{{ a.broker }}</td><td>{{ a.get_kind_display }}</td><td>{{ a.description }}</td><td class="num {% if a.amount|neg %}negv{% endif %}">{{ a.amount|money }}</td>
+<td>{% if is_owner and not s.is_approved %}<form method="post" action="{% url 'adjustment_delete' a.pk %}" class="inline">{% csrf_token %}<button class="btn small danger">Remove</button></form>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="5" class="empty">None.</td></tr>{% endfor %}</tbody></table></div>
+{% if is_owner and not s.is_approved %}
+<div class="row" style="margin-top:12px">
+<form method="post" action="{% url 'adjustment_add' s.pk %}" class="card form grow">{% csrf_token %}<h3 style="margin-top:0">Add AR charge-backs</h3>{% include 'desk/_form.html' with form=cb_form %}<button class="btn small">Add</button></form>
+<form method="post" action="{% url 'adjustment_add' s.pk %}" class="card form grow">{% csrf_token %}<h3 style="margin-top:0">Add another adjustment</h3><div class="grid2">{% include 'desk/_form.html' with form=adj_form %}</div><p class="help small muted">Negative amounts reduce the broker's pay.</p><button class="btn small">Add</button></form>
+</div>{% endif %}
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block content %}
+<h1>Hello{% if user.first_name %}, {{ user.first_name }}{% endif %}</h1>
+<p class="sub">{% now "l, F j, Y" %}</p>
+
+{% if is_office %}
+<div class="tiles">
+  <a class="tile {% if to_upload %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ to_upload }}</div><div class="l">waiting to be uploaded</div></a>
+  <a class="tile" href="{% url 'upload_queue' %}#uploaded"><div class="n">{{ need_number }}</div><div class="l">uploaded, waiting for a policy #</div></a>
+  <a class="tile" href="{% url 'renewals' %}"><div class="n">{{ renewals_due_next }}</div><div class="l">renewals due next month without a renewal yet</div></a>
+  <a class="tile" href="{% url 'policy_list' %}?status=open"><div class="n">{{ open_count }}</div><div class="l">open policies not yet paid</div></a>
+</div>
+{% if latest %}
+<h2>Payroll: {{ latest.label }}</h2>
+<div class="card"><div class="row">
+  <div class="grow"><dl class="kv">
+    <dt>Status</dt><dd>{% if latest.is_approved %}<span class="pill pill-ok">Approved</span>{% else %}<span class="pill pill-warn">Waiting for approval</span>{% endif %}</dd>
+    <dt>Commission</dt><dd>{{ latest_recon.commission|money }}</dd>
+    <dt>Broker pay</dt><dd>{{ latest_recon.broker_pay|money }}</dd>
+    <dt>Kept by the branch</dt><dd>{{ latest_recon.house_keep|money }}</dd>
+    <dt>Held, no broker</dt><dd>{{ latest_recon.held|money }}{% if latest_exceptions %} · <a href="{% url 'statement_exceptions' latest.pk %}">{{ latest_exceptions }} lines to look at</a>{% endif %}</dd>
+  </dl></div>
+  <div><a class="btn" href="{% url 'statement_detail' latest.pk %}">Open {{ latest.label }}</a></div>
+</div></div>
+{% elif is_owner %}<div class="card">No head office statement imported yet. <a href="{% url 'statement_upload' %}">Import one</a>.</div>{% endif %}
+{% if history %}
+<h2>Recent months</h2>
+<div class="tablecard"><table><thead><tr><th>Month</th><th class="num">Commission</th><th class="num">Broker pay</th><th class="num">Branch keeps</th><th class="num">Held</th><th class="num">Transfer</th><th>Status</th></tr></thead><tbody>
+{% for h in history %}<tr><td><a href="{% url 'statement_detail' h.s.pk %}">{{ h.s.label }}</a></td><td class="num">{{ h.commission|money }}</td><td class="num">{{ h.broker_pay|money }}</td><td class="num">{{ h.house_keep|money }}</td><td class="num">{{ h.held|money }}</td><td class="num">{{ h.transfer|money }}</td><td>{% if h.s.is_approved %}<span class="pill pill-ok">Approved</span>{% else %}<span class="pill pill-warn">Open</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+<h2>Recently added</h2>
+{% include 'desk/_terms_table.html' with rows=recent show_broker=1 %}
+{% endif %}
+
+{% if me %}
+{% if is_office %}<h2>Your own book</h2>{% endif %}
+<div class="tiles">
+  <a class="tile" href="{% url 'policy_list' %}?status=open"><div class="n">{{ my_open }}</div><div class="l">of your policies not yet paid</div></a>
+  <a class="tile" href="{% url 'policy_list' %}?status=submitted"><div class="n">{{ my_waiting }}</div><div class="l">waiting for the office to upload</div></a>
+  {% if my_statement %}<a class="tile" href="{% url 'broker_statement_pdf' my_statement.pk %}"><div class="n">{{ my_statement.total|money }}</div><div class="l">your {{ my_statement.statement.label }} statement (PDF)</div></a>{% endif %}
+</div>
+<p><a class="btn" href="{% url 'intake_new' %}">Add a policy to upload</a></p>
+{% if not is_office %}<h2>Your recent policies</h2>{% include 'desk/_terms_table.html' with rows=my_recent %}{% endif %}
+{% endif %}
+{% endblock %}

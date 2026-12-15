@@ -1,0 +1,6 @@
+# Versions the app was built and tested with
+Django==5.1.15
+psycopg[binary]==3.3.10
+gunicorn==27.0.1
+whitenoise==6.12.0
+reportlab==5.0.1

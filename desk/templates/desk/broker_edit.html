@@ -1,0 +1,20 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}{{ b|default:"New broker" }}{% endblock %}
+{% block content %}
+<h1>{{ b|default:"New broker" }}</h1><p class="sub"><a href="{% url 'broker_list' %}">&larr; All brokers</a></p>
+<div class="row">
+<form method="post" class="card form grow" style="max-width:560px">{% csrf_token %}{% include 'desk/_form.html' with form=form %}<button class="btn">Save</button></form>
+{% if b %}<div class="grow">
+<div class="card"><h3 style="margin-top:0">Pay rate (share of total commission)</h3>
+<div class="tablecard"><table><thead><tr><th class="num">Rate</th><th>From</th><th>To</th><th>Source</th><th>Note</th></tr></thead><tbody>
+{% for r in rates %}<tr><td class="num">{{ r.rate|pct }}</td><td>{{ r.effective_from|date:"M j, Y" }}</td><td>{{ r.effective_to|date:"M j, Y"|default:"now" }}</td><td>{{ r.get_source_display }}</td><td>{{ r.note }}</td></tr>
+{% empty %}<tr><td colspan="5" class="empty">No rate yet: 50% is used.</td></tr>{% endfor %}</tbody></table></div>
+<form method="post" class="form" style="margin-top:14px">{% csrf_token %}<div class="grid2">{% include 'desk/_form.html' with form=rform %}</div><button class="btn small">Add rate</button></form>
+<p class="muted small">A new rate closes the one before it. Owners always get 75%, and producers head office knows get head office's rate.</p></div>
+<div class="card"><h3 style="margin-top:0">Same person as another broker?</h3>
+<p class="small muted">Moves this broker's {{ n_terms }} policy terms, statement lines and statements to the broker you pick, keeps "{{ b.name }}" as one of their aliases, and removes this record.</p>
+<form method="post" class="actions" onsubmit="return confirm('Merge {{ b.name|escapejs }} into the broker you picked? This cannot be undone here.')">{% csrf_token %}
+<select name="merge_into" required><option value="">Merge into…</option>{% for o in others %}<option value="{{ o.pk }}">{{ o }}</option>{% endfor %}</select><button class="btn small danger">Merge</button></form></div>
+</div>{% endif %}
+</div>
+{% endblock %}

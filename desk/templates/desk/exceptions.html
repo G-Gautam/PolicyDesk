@@ -1,0 +1,24 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}{{ s.label }} exceptions{% endblock %}
+{% block content %}
+<h1>{{ s.label }}: exceptions</h1>
+<p class="sub"><a href="{% url 'statement_detail' s.pk %}">&larr; Back to {{ s.label }}</a> · The best fix for a held line is to add the missing policy, then <b>Match again</b>. You can also give the line to a broker directly; that choice is kept when matching runs again.</p>
+
+<h2>Held: no broker found ({{ held|length }})</h2>
+<div class="tablecard"><table><thead><tr><th>Insured</th><th>Policy #</th><th>Txn</th><th>Eff</th><th class="num">Commission</th><th>Head office producer</th><th>{% if not s.is_approved %}Give to{% endif %}</th></tr></thead><tbody>
+{% for l in held %}<tr><td>{{ l.insured }}{% for fl in l.flag_list %}<span class="flag">{{ fl }}</span>{% endfor %}</td><td>{{ l.policy_number }}</td><td>{{ l.txn }}</td><td>{{ l.eff|date:"M j, Y" }}</td><td class="num">{{ l.commission|money }}</td><td>{{ l.ho_producer|default:"—" }}</td>
+<td>{% if not s.is_approved %}<form method="post" action="{% url 'line_assign' l.pk %}" class="actions">{% csrf_token %}<select name="broker" required><option value="">Broker…</option>{% for b in brokers %}<option value="{{ b.pk }}">{{ b }}</option>{% endfor %}</select><input name="note" placeholder="Why (optional)" size="14"><button class="btn small">Assign</button></form>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="7" class="empty">Nothing held.</td></tr>{% endfor %}</tbody></table></div>
+
+{% if manual %}<h2>Assigned by hand ({{ manual|length }})</h2>
+<div class="tablecard"><table><thead><tr><th>Insured</th><th>Policy #</th><th>Txn</th><th class="num">Commission</th><th>Broker</th><th>Note</th><th class="num">Pay</th><th></th></tr></thead><tbody>
+{% for l in manual %}<tr><td>{{ l.insured }}</td><td>{{ l.policy_number }}</td><td>{{ l.txn }}</td><td class="num">{{ l.commission|money }}</td><td>{{ l.broker }}</td><td>{{ l.override_note }}</td><td class="num">{{ l.producer_pay|money }}</td>
+<td>{% if not s.is_approved %}<form method="post" action="{% url 'line_assign' l.pk %}" class="inline">{% csrf_token %}<input type="hidden" name="clear" value="1"><button class="btn small danger">Undo</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+
+<h2>Worth a look ({{ flagged|length }})</h2>
+<p class="muted small">Paid as shown unless you change something. Possible duplicates, name-only matches, inactive brokers sent to the house, special splits in notes.</p>
+<div class="tablecard"><table><thead><tr><th>Insured</th><th>Policy #</th><th>Txn</th><th>Outcome</th><th>Broker</th><th class="num">Pay</th><th>Why</th><th>{% if not s.is_approved %}Give to{% endif %}</th></tr></thead><tbody>
+{% for l in flagged %}<tr><td>{% if l.term %}<a href="{% url 'term_detail' l.term_id %}">{{ l.insured }}</a>{% else %}{{ l.insured }}{% endif %}</td><td>{{ l.policy_number }}</td><td>{{ l.txn }}</td><td>{% bucket_pill l.bucket l.get_bucket_display %}</td><td>{{ l.broker|default:"—" }}</td><td class="num">{{ l.producer_pay|money }}</td><td class="small">{% for fl in l.flag_list %}<span class="flag">{{ fl }}</span>{% endfor %}</td>
+<td>{% if not s.is_approved %}<form method="post" action="{% url 'line_assign' l.pk %}" class="actions">{% csrf_token %}<select name="broker" required><option value="">Broker…</option>{% for b in brokers %}<option value="{{ b.pk }}">{{ b }}</option>{% endfor %}</select><button class="btn small ghost">Assign</button></form>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="8" class="empty">Nothing flagged.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

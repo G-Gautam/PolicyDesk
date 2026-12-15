@@ -1,0 +1,7 @@
+{% extends 'desk/base.html' %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<div class="login card form"><h1>Sign in</h1><p class="sub">All-Risks Orangeville policy desk</p>
+<form method="post">{% csrf_token %}{% include 'desk/_form.html' with form=form %}<input type="hidden" name="next" value="{{ next }}">
+<div class="actions"><button class="btn">Sign in</button><a href="{% url 'password_reset' %}">Forgot password?</a></div></form></div>
+{% endblock %}

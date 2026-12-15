@@ -1,0 +1,37 @@
+from django.urls import path
+
+from . import views
+
+urlpatterns = [
+    path('', views.home, name='home'),
+    path('policies/', views.policy_list, name='policy_list'),
+    path('policies/new/', views.intake_new, name='intake_new'),
+    path('terms/<int:pk>/', views.term_detail, name='term_detail'),
+    path('terms/<int:pk>/edit/', views.term_edit, name='term_edit'),
+    path('terms/<int:pk>/<str:action>/', views.term_action, name='term_action'),
+    path('queue/', views.upload_queue, name='upload_queue'),
+    path('renewals/', views.renewals, name='renewals'),
+    path('payroll/', views.statement_list, name='statement_list'),
+    path('payroll/new/', views.statement_upload, name='statement_upload'),
+    path('payroll/<int:pk>/', views.statement_detail, name='statement_detail'),
+    path('payroll/<int:pk>/figures/', views.statement_figures, name='statement_figures'),
+    path('payroll/<int:pk>/rematch/', views.statement_rematch, name='statement_rematch'),
+    path('payroll/<int:pk>/approve/', views.statement_approve, name='statement_approve'),
+    path('payroll/<int:pk>/rebuild/', views.statement_rebuild, name='statement_rebuild'),
+    path('payroll/<int:pk>/email/', views.statement_email, name='statement_email'),
+    path('payroll/<int:pk>/adjustments/', views.adjustment_add, name='adjustment_add'),
+    path('payroll/adjustments/<int:pk>/delete/', views.adjustment_delete, name='adjustment_delete'),
+    path('payroll/<int:pk>/lines/', views.statement_lines, name='statement_lines'),
+    path('payroll/<int:pk>/exceptions/', views.statement_exceptions, name='statement_exceptions'),
+    path('payroll/<int:pk>/statements.zip', views.statements_zip, name='statements_zip'),
+    path('payroll/<int:pk>/head-office.pdf', views.statement_pdf, name='statement_pdf'),
+    path('payroll/lines/<int:pk>/assign/', views.line_assign, name='line_assign'),
+    path('statements/<int:pk>.pdf', views.broker_statement_pdf, name='broker_statement_pdf'),
+    path('me/statements/', views.my_statements, name='my_statements'),
+    path('brokers/', views.broker_list, name='broker_list'),
+    path('brokers/new/', views.broker_edit, name='broker_new'),
+    path('brokers/<int:pk>/', views.broker_edit, name='broker_edit'),
+    path('people/', views.people, name='people'),
+    path('people/<int:pk>/toggle/', views.person_disable, name='person_disable'),
+    path('audit/', views.audit_log, name='audit_log'),
+]

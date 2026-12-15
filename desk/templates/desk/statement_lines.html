@@ -1,0 +1,22 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}{{ s.label }} lines{% endblock %}
+{% block content %}
+<h1>{{ s.label }}: statement lines</h1>
+<p class="sub"><a href="{% url 'statement_detail' s.pk %}">&larr; Back to {{ s.label }}</a> · Every House Account line on head office's statement, with what it matched and who it pays.</p>
+<form class="filters" method="get">
+  <label>Search<input name="q" value="{{ f.q }}" placeholder="Client, policy # or invoice"></label>
+  <label>Outcome<select name="bucket"><option value="">Any</option>{% for c, l in buckets %}<option value="{{ c }}" {% if f.bucket == c %}selected{% endif %}>{{ c }}: {{ l }}</option>{% endfor %}</select></label>
+  <label>Broker<select name="broker"><option value="">Anyone</option>{% for b in brokers %}<option value="{{ b.pk }}" {% if f.broker == b.pk|stringformat:"s" %}selected{% endif %}>{{ b }}</option>{% endfor %}</select></label>
+  <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="flagged" value="1" {% if f.flagged %}checked{% endif %}> Flagged only</label>
+  <button class="btn ghost">Filter</button>
+</form>
+<div class="tablecard"><table><thead><tr><th>Insured</th><th>Policy #</th><th>Txn</th><th>Eff</th><th>LOB</th><th class="num">Premium</th><th class="num">Commission</th><th>Outcome</th><th>Matched</th><th>Broker</th><th class="num">Rate</th><th class="num">Broker pay</th><th class="num">Branch</th></tr></thead><tbody>
+{% for l in page.object_list %}<tr>
+<td>{{ l.insured }}{% for fl in l.flag_list %}<span class="flag">{{ fl }}</span>{% endfor %}</td><td>{{ l.policy_number }}</td><td>{{ l.txn }}</td><td>{{ l.eff|date:"m/d/y" }}</td><td>{{ l.lob }}</td>
+<td class="num">{{ l.premium|money }}</td><td class="num">{{ l.commission|money }}</td><td>{% bucket_pill l.bucket l.get_bucket_display %}</td>
+<td class="small">{% if l.term %}<a href="{% url 'term_detail' l.term_id %}">{{ l.term.intake_month|date:"M Y" }}</a> <span class="muted">{{ l.match_how }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+<td>{{ l.broker|default:"—" }}</td><td class="num">{{ l.split|pct }}</td><td class="num {% if l.producer_pay|neg %}negv{% endif %}">{{ l.producer_pay|money }}</td><td class="num">{{ l.house_keep|money }}</td></tr>
+{% empty %}<tr><td colspan="13" class="empty">No lines.</td></tr>{% endfor %}</tbody>
+<tfoot><tr><td colspan="6">{{ page.paginator.count }} lines</td><td class="num">{{ agg.c|money }}</td><td colspan="4"></td><td class="num">{{ agg.p|money }}</td><td class="num">{{ agg.h|money }}</td></tr></tfoot></table></div>
+{% include 'desk/_pager.html' %}
+{% endblock %}
