@@ -41,8 +41,9 @@
 </div>
 
 <h2>Lines by outcome</h2>
+{% include 'desk/_legend.html' with kind='payroll' %}
 <div class="tablecard"><table><thead><tr><th>Outcome</th><th class="num">Lines</th><th class="num">Commission</th><th class="num">Broker pay</th><th></th></tr></thead><tbody>
-{% for code, label in buckets %}{% with b=by_bucket|get:code %}{% if b.n %}<tr><td>{% bucket_pill code %} {{ label }}</td><td class="num">{{ b.n }}</td><td class="num">{{ b.c|money }}</td><td class="num">{{ b.p|money }}</td><td><a href="{% url 'statement_lines' s.pk %}?bucket={{ code }}">See lines</a></td></tr>{% endif %}{% endwith %}{% endfor %}
+{% for code, label in buckets %}{% with b=by_bucket|get:code %}{% if b.n %}<tr class="{{ code|row_bucket }}"><td>{% bucket_pill code %}<div class="small muted" style="margin-top:4px;max-width:520px">{{ bucket_help|get:code }}</div></td><td class="num">{{ b.n }}</td><td class="num">{{ b.c|money }}</td><td class="num">{{ b.p|money }}</td><td><a href="{% url 'statement_lines' s.pk %}?bucket={{ code }}">See lines</a></td></tr>{% endif %}{% endwith %}{% endfor %}
 </tbody></table></div>
 
 <h2>Pay by broker</h2>

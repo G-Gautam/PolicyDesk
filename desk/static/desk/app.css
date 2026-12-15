@@ -73,4 +73,24 @@ dl.kv{display:grid;grid-template-columns:160px 1fr;gap:6px 14px;margin:0} dl.kv 
 .timeline li:before{content:"";position:absolute;left:3px;top:11px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 .login{max-width:380px;margin:70px auto}
 td.nowrap{white-space:nowrap}
-.qa{display:flex;gap:6px;align-items:center}.qa form{display:flex;gap:6px;margin:0;align-items:center}.qa input{padding:4px 7px;font-size:13px;width:110px}
+.qa{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.qa form{display:flex;gap:6px;margin:0;align-items:center}.qa input{padding:4px 7px;font-size:13px;width:110px}
+
+/* ---- status colours (the AR sheet's: green = paid, white = not paid yet; its red and yellow for work to do) ---- */
+:root{--c-paid:#b7e1cd;--c-wait:#f4c7c3;--c-proc:#fce8b2;--c-up:#d3e3fd;--c-pch:#d9d2e9;--c-exp:#e6e8eb;--c-added:#cfe8f3;
+  --r-paid:#e4f3ec;--r-wait:#fbe9e7;--r-proc:#fef4d9;--r-pch:#eeeaf6;--r-added:#e5f2f8}
+.st-paid{background:var(--c-paid);color:#0b4a2b} .st-wait{background:var(--c-wait);color:#7a1b12}
+.st-proc{background:var(--c-proc);color:#6b4600} .st-up{background:var(--c-up);color:#17407a}
+.st-pch{background:var(--c-pch);color:#3d2a73} .st-exp{background:var(--c-exp);color:#4b5563}
+.st-added{background:var(--c-added);color:#0d4a63} .st-lost{background:#d5d8dc;color:#4b5563;text-decoration:line-through}
+tr.row-paid td{background:var(--r-paid)} tr.row-wait td{background:var(--r-wait)} tr.row-proc td{background:var(--r-proc)}
+tr.row-pch td{background:var(--r-pch)} tr.row-added td{background:var(--r-added)}
+tr.row-lost td{color:var(--muted)} tr.row-exp td{color:#374151}
+tr.row-up td{background:#fff}
+.legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:12.5px;color:var(--muted);margin:0 0 12px}
+.legend .pill{font-weight:500}
+.late{color:var(--bad);font-weight:600}
+.pchtext{white-space:pre-wrap;max-width:420px}
+.mine td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+.qa input[type=text],.qa input:not([type]){max-width:150px}
+.qa form{display:inline-flex;gap:6px;align-items:center;margin:0 4px 4px 0}
+.changebox textarea{width:100%}

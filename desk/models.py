@@ -118,11 +118,13 @@ class PolicyTerm(models.Model):
     NBS, RWL, REW = 'NBS', 'RWL', 'REW'
     KINDS = [(NBS, 'New business'), (RWL, 'Renewal'), (REW, 'Rewrite')]   # imported history can hold other codes
 
-    EXPECTED, SUBMITTED, UPLOADED, ISSUED, PAID, LOST, CANCELLED = (
-        'expected', 'submitted', 'uploaded', 'issued', 'paid', 'lost', 'cancelled')
-    STATUSES = [(EXPECTED, 'Renewal expected'), (SUBMITTED, 'Waiting to upload'), (UPLOADED, 'Uploaded'),
-                (ISSUED, 'Issued'), (PAID, 'Paid'), (LOST, 'Lost'), (CANCELLED, 'Cancelled')]
-    OPEN = (EXPECTED, SUBMITTED, UPLOADED, ISSUED)       # pending payment
+    # Waiting to upload -> (office picks it up) Processing upload -> (policy # entered) Uploaded -> Paid
+    EXPECTED, SUBMITTED, PROCESSING, UPLOADED, PAID, LOST, CANCELLED = (
+        'expected', 'submitted', 'processing', 'uploaded', 'paid', 'lost', 'cancelled')
+    STATUSES = [(EXPECTED, 'Renewal expected'), (SUBMITTED, 'Waiting to upload'), (PROCESSING, 'Processing upload'),
+                (UPLOADED, 'Uploaded'), (PAID, 'Paid'), (LOST, 'Lost'), (CANCELLED, 'Cancelled')]
+    OPEN = (EXPECTED, SUBMITTED, PROCESSING, UPLOADED)       # pending payment
+    IN_QUEUE = (SUBMITTED, PROCESSING)                       # the office still has work to do
 
     APP, IMPORT, STATEMENT = 'app', 'import', 'statement'
 
@@ -147,6 +149,9 @@ class PolicyTerm(models.Model):
     uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name='+')
     uploaded_at = models.DateTimeField(null=True, blank=True)
+    picked_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                  related_name='+', help_text='The office person processing the upload')
+    picked_at = models.DateTimeField(null=True, blank=True)
     paid_statement = models.ForeignKey('Statement', null=True, blank=True, on_delete=models.SET_NULL,
                                        related_name='paid_terms')
     source = models.CharField(max_length=10, default=APP)
@@ -210,8 +215,18 @@ class Statement(models.Model):
 
 
 class StatementLine(models.Model):
-    BUCKETS = [('A', 'Pays a term'), ('A0', 'Reversed on statement'), ('B', 'Renewal not in system'),
-               ('C', 'Change or cancellation'), ('D', 'Held: no broker'), ('M', 'Assigned by hand')]
+    # The codes are internal (they match the payroll skills); everything the person sees uses the names.
+    PAID, REVERSED, ADDED, PCH, HELD, ASSIGNED = 'A', 'A0', 'B', 'C', 'D', 'M'
+    BUCKETS = [('A', 'Paid'), ('A0', 'Reversed'), ('B', 'Added'), ('C', 'PCH'), ('D', 'Held'), ('M', 'Assigned')]
+    BUCKET_HELP = {
+        'A': 'Head office paid a policy we had uploaded. It is ticked Paid, like the Paid box on the AR sheet.',
+        'A0': 'Charged and then reversed on the same statement. Nets to zero, nothing to pay.',
+        'B': "Head office paid a renewal or new policy that wasn't entered yet. The app adds it as Paid, "
+             "like a new row on the AR sheet, and the policy's usual broker is paid.",
+        'C': 'A policy change, cancellation or other adjustment (head office codes such as PCH or CAN). '
+             "These go to the PCH tab on the AR sheet. It is charged to the policy's broker.",
+        'D': 'No broker found for this policy. Nobody is paid until you give it to someone.',
+        'M': 'A held line you gave to a broker by hand.'}
     statement = models.ForeignKey(Statement, on_delete=models.CASCADE, related_name='lines')
     sid = models.PositiveIntegerField(help_text='Order on the statement')
     insured = models.CharField(max_length=200)
@@ -256,6 +271,10 @@ class StatementLine(models.Model):
     @property
     def held(self):
         return self.bucket == 'D'
+
+    @property
+    def bucket_help(self):
+        return self.BUCKET_HELP.get(self.bucket, '')
 
     @property
     def flag_list(self):
@@ -312,3 +331,34 @@ class StoredFile(models.Model):
     content = models.BinaryField()
     size = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+
+class PolicyChange(models.Model):
+    """A PCH: a broker (or staff) asks the office to change a policy. It sits in the upload queue until staff
+    pick it up and mark it done."""
+    SUBMITTED, PROCESSING, DONE = 'submitted', 'processing', 'done'
+    STATUSES = [(SUBMITTED, 'Waiting'), (PROCESSING, 'Processing'), (DONE, 'Done')]
+
+    policy = models.ForeignKey(Policy, on_delete=models.CASCADE, related_name='changes')
+    term = models.ForeignKey(PolicyTerm, null=True, blank=True, on_delete=models.SET_NULL, related_name='changes',
+                             help_text='The term the broker was looking at')
+    broker = models.ForeignKey(Broker, null=True, blank=True, on_delete=models.PROTECT, related_name='changes')
+    request = models.TextField(help_text='What needs to change')
+    status = models.CharField(max_length=10, choices=STATUSES, default=SUBMITTED, db_index=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                     related_name='+')
+    requested_at = models.DateTimeField(default=timezone.now)
+    picked_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                  related_name='+')
+    picked_at = models.DateTimeField(null=True, blank=True)
+    done_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                related_name='+')
+    done_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.TextField(blank=True, help_text='Optional note from the office when it is done')
+
+    class Meta:
+        ordering = ['-requested_at']
+
+    def __str__(self):
+        return 'PCH %s: %s' % (self.policy, self.request[:40])

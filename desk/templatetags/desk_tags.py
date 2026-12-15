@@ -23,19 +23,66 @@ def pct(x):
     return s + '%'
 
 
-STATUS_TONE = {'submitted': 'warn', 'uploaded': 'info', 'issued': 'info', 'expected': 'muted', 'paid': 'ok',
-               'lost': 'bad', 'cancelled': 'bad', 'approved': 'ok', 'imported': 'warn'}
-BUCKET_TONE = {'A': 'ok', 'A0': 'muted', 'B': 'info', 'C': 'warn', 'D': 'bad', 'M': 'info'}
+# Colours follow the AR sheet: a Paid row is green (#b7e1cd), unpaid is white; red and yellow are the same sheet's
+# conditional-format colours. See app.css.
+STATUS_TONE = {'submitted': 'wait', 'processing': 'proc', 'uploaded': 'up', 'expected': 'exp', 'paid': 'paid',
+               'lost': 'lost', 'cancelled': 'lost', 'approved': 'paid', 'imported': 'proc', 'done': 'paid'}
+BUCKET_TONE = {'A': 'paid', 'A0': 'exp', 'B': 'added', 'C': 'pch', 'D': 'wait', 'M': 'proc'}
 
 
 @register.simple_tag
 def status_pill(term):
-    return format_html('<span class="pill pill-{}">{}</span>', STATUS_TONE.get(term.status, 'muted'), term.get_status_display())
+    return format_html('<span class="pill st-{}">{}</span>', STATUS_TONE.get(term.status, 'exp'), term.get_status_display())
+
+
+@register.simple_tag
+def change_pill(change):
+    return format_html('<span class="pill st-{}">{}</span>', STATUS_TONE.get(change.status, 'exp'), change.get_status_display())
+
+
+@register.simple_tag
+def pch_tag():
+    return format_html('<span class="pill st-pch">PCH</span>')
 
 
 @register.simple_tag
 def bucket_pill(code, label=''):
-    return format_html('<span class="pill pill-{}" title="{}">{}</span>', BUCKET_TONE.get(code, 'muted'), label, code or '-')
+    from desk.models import StatementLine
+    name = dict(StatementLine.BUCKETS).get(code, label or '-')
+    return format_html('<span class="pill st-{}" title="{}">{}</span>', BUCKET_TONE.get(code, 'exp'),
+                       StatementLine.BUCKET_HELP.get(code, ''), name)
+
+
+@register.filter
+def row_status(status):
+    """CSS class that tints a whole table row like the AR sheet does."""
+    return 'row-' + STATUS_TONE.get(status, 'exp')
+
+
+@register.filter
+def row_bucket(code):
+    return 'row-' + BUCKET_TONE.get(code, 'exp')
+
+
+@register.filter
+def ago(when):
+    """'3 h' / '2 d' since a moment; red-flag styling is done in the template."""
+    from django.utils import timezone
+    if not when:
+        return ''
+    secs = (timezone.now() - when).total_seconds()
+    if secs < 3600:
+        return '%d min' % max(1, secs // 60)
+    if secs < 86400:
+        return '%d h' % (secs // 3600)
+    return '%d d' % (secs // 86400)
+
+
+@register.filter
+def old(when):
+    """True when something has waited more than a day."""
+    from django.utils import timezone
+    return bool(when) and (timezone.now() - when).total_seconds() > 86400
 
 
 @register.filter

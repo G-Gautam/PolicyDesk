@@ -136,7 +136,7 @@ class Command(BaseCommand):
                 note = (note + '\n' if note else '') + 'Paid on: ' + r['paid_on']
             terms.append((key, dict(
                 broker=b, kind=r['status'][:20], term_start=start or dt.date(y, m, 1),
-                status=PolicyTerm.PAID if r['paid'] else (PolicyTerm.ISSUED if r['pol'].strip() else PolicyTerm.SUBMITTED),
+                status=PolicyTerm.PAID if r['paid'] else (PolicyTerm.UPLOADED if r['pol'].strip() else PolicyTerm.SUBMITTED),
                 premium=Decimal(str(round(r['premium'], 2))) if r['premium'] is not None else None,
                 commission_rate=Decimal(str(round(r['rate'], 4))) if r['rate'] is not None and abs(r['rate']) < 10 else None,
                 intake_month=dt.date(y, m, 1), notes=note, source=PolicyTerm.IMPORT,

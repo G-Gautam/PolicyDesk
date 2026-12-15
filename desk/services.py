@@ -505,12 +505,12 @@ def statements_zip(stmt):
 # ---------------------------------------------------------------- renewals
 
 def renewals_due(month):
-    """Paid or issued terms whose renewal date falls in `month` and that have no next term yet."""
+    """Paid or uploaded terms whose renewal date falls in `month` and that have no next term yet."""
     from django.db.models import Exists, OuterRef
     start, end = month_start(month), add_months(month, 1)
     later = PolicyTerm.objects.filter(policy=OuterRef('policy'), term_start__gt=OuterRef('term_start'))
     return (PolicyTerm.objects.filter(term_end__gte=start, term_end__lt=end,
-                                      status__in=[PolicyTerm.PAID, PolicyTerm.ISSUED, PolicyTerm.UPLOADED])
+                                      status__in=[PolicyTerm.PAID, PolicyTerm.UPLOADED])
             .filter(renewals__isnull=True).exclude(Exists(later))
             .exclude(kind__in=['XLC', 'PCH', 'CORRECTION', 'PAD'])
             .select_related('policy__client', 'policy__insurer', 'broker').order_by('term_end'))

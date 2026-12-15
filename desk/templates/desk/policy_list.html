@@ -12,6 +12,7 @@
   <label>Payroll month<input type="month" name="month" value="{{ f.month }}"></label>
   <button class="btn ghost">Filter</button>
 </form>
+{% include 'desk/_legend.html' %}
 {% include 'desk/_terms_table.html' with rows=page.object_list show_broker=is_office %}
 {% include 'desk/_pager.html' %}
 {% endblock %}

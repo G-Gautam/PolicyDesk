@@ -1,0 +1,6 @@
+{% load desk_tags %}<div class="legend"><b>Colour key</b>
+{% if kind == 'payroll' %}
+<span class="pill st-paid">Paid</span><span class="pill st-exp">Reversed</span><span class="pill st-added">Added</span><span class="pill st-pch">PCH</span><span class="pill st-wait">Held</span><span class="pill st-proc">Assigned</span>
+{% else %}
+<span class="pill st-wait">Waiting to upload</span><span class="pill st-proc">Processing upload</span><span class="pill st-up">Uploaded</span><span class="pill st-paid">Paid</span><span class="pill st-pch">PCH change</span><span class="pill st-exp">Renewal expected</span><span class="pill st-lost">Lost</span>
+{% endif %}</div>

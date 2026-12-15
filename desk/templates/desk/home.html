@@ -5,8 +5,9 @@
 
 {% if is_office %}
 <div class="tiles">
-  <a class="tile {% if to_upload %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ to_upload }}</div><div class="l">waiting to be uploaded</div></a>
-  <a class="tile" href="{% url 'upload_queue' %}#uploaded"><div class="n">{{ need_number }}</div><div class="l">uploaded, waiting for a policy #</div></a>
+  <a class="tile {% if to_upload %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ to_upload }}</div><div class="l">new policies waiting to be picked up</div></a>
+  <a class="tile" href="{% url 'upload_queue' %}#processing"><div class="n">{{ processing }}</div><div class="l">processing upload</div></a>
+  <a class="tile {% if pch_waiting %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ pch_waiting }}</div><div class="l">PCH changes waiting{% if pch_processing %} ({{ pch_processing }} in progress){% endif %}</div></a>
   <a class="tile" href="{% url 'renewals' %}"><div class="n">{{ renewals_due_next }}</div><div class="l">renewals due next month without a renewal yet</div></a>
   <a class="tile" href="{% url 'policy_list' %}?status=open"><div class="n">{{ open_count }}</div><div class="l">open policies not yet paid</div></a>
 </div>
@@ -30,6 +31,7 @@
 </tbody></table></div>
 {% endif %}
 <h2>Recently added</h2>
+{% include 'desk/_legend.html' %}
 {% include 'desk/_terms_table.html' with rows=recent show_broker=1 %}
 {% endif %}
 
@@ -37,7 +39,8 @@
 {% if is_office %}<h2>Your own book</h2>{% endif %}
 <div class="tiles">
   <a class="tile" href="{% url 'policy_list' %}?status=open"><div class="n">{{ my_open }}</div><div class="l">of your policies not yet paid</div></a>
-  <a class="tile" href="{% url 'policy_list' %}?status=submitted"><div class="n">{{ my_waiting }}</div><div class="l">waiting for the office to upload</div></a>
+  <a class="tile" href="{% url 'policy_list' %}?status=submitted"><div class="n">{{ my_waiting }}</div><div class="l">with the office to upload</div></a>
+  <a class="tile" href="{% url 'policy_list' %}"><div class="n">{{ my_changes }}</div><div class="l">of your change requests (PCH) open</div></a>
   {% if my_statement %}<a class="tile" href="{% url 'broker_statement_pdf' my_statement.pk %}"><div class="n">{{ my_statement.total|money }}</div><div class="l">your {{ my_statement.statement.label }} statement (PDF)</div></a>{% endif %}
 </div>
 <p><a class="btn" href="{% url 'intake_new' %}">Add a policy to upload</a></p>

@@ -26,7 +26,7 @@ def world():
         Rate.objects.create(broker=b, rate=Decimal(r), effective_from=dt.date(2020, 1, 1))
     aviva = Insurer.objects.create(name='Aviva')
 
-    def term(broker, client, pol, line, start, month, status=PolicyTerm.ISSUED, premium=1000, kind='NBS'):
+    def term(broker, client, pol, line, start, month, status=PolicyTerm.UPLOADED, premium=1000, kind='NBS'):
         c, _ = Client.objects.get_or_create(name=client)
         p = Policy.objects.filter(policy_number=pol, line=line).first() if pol else None
         if p is None:

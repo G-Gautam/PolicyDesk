@@ -16,7 +16,8 @@ It replaces three spreadsheets:
 |---|---|---|---|
 | Add a policy to upload | any broker | any broker | their own only |
 | See policies | all | all | their own only |
-| Mark uploaded, enter policy #, mark lost or cancelled | yes | yes | no |
+| Pick up an upload, mark it uploaded with its policy #, mark a PCH done, mark lost or cancelled | yes | yes | no |
+| Ask for a policy change (PCH) | any policy | any policy | their own policies |
 | Renewals page | yes | yes | no |
 | Import head office's statement | yes | no | no |
 | Exceptions: give a held line to a broker, match again | yes | yes | no |
@@ -26,7 +27,11 @@ It replaces three spreadsheets:
 
 ## The monthly routine
 
-1. **During the month.** Brokers (or staff) add each new policy on **Add policy**. Staff upload it to head office, click **Uploaded**, then enter the policy number when it's issued.
+1. **During the month.** Brokers (or staff) add each new policy on **Add policy**. It appears in the **Upload queue** as *Waiting to upload*.
+   - Staff click **Pick up**, so everyone can see who has it and how long it has been in progress. It is now *Processing upload*; this can take a couple of hours or a couple of days.
+   - When head office has it, staff type the policy number and click **Mark uploaded**. A policy can't be marked uploaded without a policy number. There is no separate "issued" step.
+   - **Policy changes (PCH).** A broker opens one of their policies, types the change needed in the box and sends it. It joins the Upload queue marked **PCH**. Staff pick it up (*Processing*) and click **Done** when it's complete, with an optional note the broker can read.
+   - Colours follow the AR sheet: green is paid, white is not paid yet, red is waiting for the office, yellow is being processed, purple is a PCH.
 2. **Renewals.** Near month end, open **Renewals** for next month and click **Add these as expected renewals**. Mark the ones that don't renew as **Lost**.
 3. **Statement day.** An owner opens **Payroll → Import a statement**, uploads head office's PrdRpt PDF, and copies the figures from page 1 of the Commission Summary: overrides, E&O, VOIP, total transfer and the AR charge-backs (one per line: `client | policy # | balance | account executive`). Matching runs straight away.
 4. **Check.** Both boxes on the month page should say **Adds up** and **Matches**. On **Exceptions**, deal with held lines. The best fix is to add the missing policy, then click **Match again**. Otherwise, give the line to a broker; that choice is kept if matching runs again.
@@ -45,16 +50,33 @@ The same rules as the payroll skills, confirmed by Gautam in December 2026. The 
 - A broker with **no policies in the last 3 months**, or marked inactive, has their lines go to the house.
 - E&O, VOIP and overrides stay at business level. A negative month is called out and deducted later.
 
-Each line on the statement gets one outcome:
+Each line on the statement gets one outcome, shown by name on the payroll pages (hover a name for what it means):
 
-| | Meaning | What approval does |
+| Outcome | Meaning | What approval does |
 |---|---|---|
-| A | Pays an unpaid policy term (matched by policy #, or by client name plus start date within 7 days) | Marks the term Paid |
-| A0 | Reversed on the same statement (nets to zero) | Nothing |
-| B | A renewal or new term that isn't in the app; the policy's last owner is paid | Adds the term as Paid |
-| C | A change, cancellation, rewrite, or an adjustment to a term already paid | Shows on the owner's statement |
-| D | No owner found: held, not paid | Stays held |
-| M | A held line you gave to a broker by hand | Shows on their statement |
+| **Paid** | Head office paid a policy that was uploaded and waiting. Matched by policy #, or by client name plus start date within 7 days | Ticks the policy Paid, like the Paid box on the AR sheet |
+| **Reversed** | Charged and then reversed on the same statement; nets to zero | Nothing |
+| **Added** | A renewal or new policy head office paid that isn't in the app. The policy's last owner is paid | Adds it as Paid, like a new row on the AR sheet |
+| **PCH** | A change, cancellation, rewrite or adjustment to a policy already paid | Shows on the owner's statement (the AR sheet's PCH tab) |
+| **Held** | No owner found, so nobody is paid | Stays held until you give it to a broker |
+| **Assigned** | A held line you gave to a broker by hand | Shows on their statement |
+
+## Trying it on your own computer
+
+You need Python 3.13 and `pdftotext` (on a Mac: `brew install python@3.13 poppler`). Without `DATABASE_URL` the app uses a local SQLite file, so no database server is needed.
+
+```bash
+python3.13 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+export DEBUG=1                       # required locally; set it again in every new Terminal window
+python manage.py migrate
+python manage.py setup_roles
+python manage.py createsuperuser     # sign in with this *username*, not an email
+python manage.py seed_demo           # optional: made-up brokers, policies and a November statement
+python manage.py runserver           # then open http://127.0.0.1:8000
+```
+
+`seed_demo` only runs with `DEBUG=1`. Add `--approve` to also approve the statement and build the broker PDFs, or `--reset` to wipe the app's data and start again. Sample logins (password `demo-password-1`): `owner@demo.test`, `staff@demo.test`, `bob@demo.test`, `hana@demo.test`, `priya@demo.test`. A superuser counts as an owner.
 
 ## Deploying
 

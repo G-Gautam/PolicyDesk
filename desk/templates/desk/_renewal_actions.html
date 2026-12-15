@@ -1,1 +1,2 @@
+<form method="post" action="{% url 'term_action' t.pk 'pickup' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"><button class="btn small">Pick up</button></form>
 <form method="post" action="{% url 'term_action' t.pk 'lost' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"><button class="btn small danger">Lost</button></form>

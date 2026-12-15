@@ -1,0 +1,13 @@
+{% load desk_tags %}<div class="tablecard"><table>
+<thead><tr><th>Type</th><th>Client</th><th>Line</th><th>Policy #</th><th>Broker</th><th>{% if stage == 'waiting' %}Waiting{% elif stage == 'processing' %}Processing for{% else %}Finished{% endif %}</th>{% if stage != 'waiting' %}<th>Picked up by</th>{% endif %}<th>Details</th>{% if stage != 'done' %}<th></th>{% endif %}</tr></thead>
+<tbody>{% for r in rows %}{% with o=r.o %}
+<tr class="{% if r.kind == 'change' %}{{ o.status|row_status }}{% else %}{{ o.status|row_status }}{% endif %}{% if o.picked_by_id == request.user.id and stage == 'processing' %} mine{% endif %}">
+<td>{% if r.kind == 'change' %}{% pch_tag %}{% else %}{{ o.kind }}{% endif %}</td>
+<td>{% if r.kind == 'term' %}<a href="{% url 'term_detail' o.pk %}">{{ o.policy.client.name }}</a>{% elif o.term_id %}<a href="{% url 'term_detail' o.term_id %}">{{ o.policy.client.name }}</a>{% else %}{{ o.policy.client.name }}{% endif %}{% if o.policy.client.customer_number %} <span class="muted small">#{{ o.policy.client.customer_number }}</span>{% endif %}</td>
+<td>{{ o.policy.line }}{% if o.policy.insurer %} <span class="muted small">{{ o.policy.insurer }}</span>{% endif %}</td>
+<td>{{ o.policy.policy_number|default:"—" }}</td><td>{{ o.broker|default:"—" }}</td>
+<td class="nowrap {% if stage == 'waiting' and r.since|old %}late{% endif %}">{% if stage == 'done' %}{{ r.since|date:"M j" }}{% else %}{{ r.since|ago }}{% endif %}</td>
+{% if stage != 'waiting' %}<td>{{ o.picked_by.get_full_name|default:o.picked_by.username|default:"—" }}{% if o.picked_by_id == request.user.id %} <span class="muted small">(you)</span>{% endif %}</td>{% endif %}
+<td class="small">{% if r.kind == 'change' %}<div class="pchtext">{{ o.request }}</div>{% if o.outcome %}<div class="muted">Done: {{ o.outcome }}</div>{% endif %}{% else %}{{ o.term_start|date:"M j, Y" }} · {{ o.premium|money }}{% if o.notes %}<div class="muted">{{ o.notes }}</div>{% endif %}{% endif %}</td>
+{% if stage != 'done' %}<td>{% include 'desk/_queue_actions.html' with r=r %}</td>{% endif %}
+</tr>{% endwith %}{% empty %}<tr><td colspan="9" class="empty">Nothing here.</td></tr>{% endfor %}</tbody></table></div>

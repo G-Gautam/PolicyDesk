@@ -1,2 +1,18 @@
-<div class="qa">{% if t.status == 'submitted' %}<form method="post" action="{% url 'term_action' t.pk 'uploaded' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><button class="btn small">Uploaded</button></form>{% endif %}
-<form method="post" action="{% url 'term_action' t.pk 'issued' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><input name="policy_number" placeholder="Policy #" size="11" required><button class="btn small ghost">Issued</button></form></div>
+{% comment %}Buttons for one upload-queue row. `r` is {kind, o}.{% endcomment %}
+<div class="qa">
+{% if r.kind == 'term' %}{% with t=r.o %}
+  {% if t.status == 'submitted' %}
+    <form method="post" action="{% url 'term_action' t.pk 'pickup' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><button class="btn small">Pick up</button></form>
+  {% elif t.status == 'processing' %}
+    <form method="post" action="{% url 'term_action' t.pk 'uploaded' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><input name="policy_number" value="{{ t.policy.policy_number }}" placeholder="Policy #" size="12" required><button class="btn small">Mark uploaded</button></form>
+    <form method="post" action="{% url 'term_action' t.pk 'release' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><button class="btn small ghost">Put back</button></form>
+  {% endif %}
+{% endwith %}{% else %}{% with c=r.o %}
+  {% if c.status == 'submitted' %}
+    <form method="post" action="{% url 'change_action' c.pk 'pickup' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><button class="btn small">Pick up</button></form>
+  {% elif c.status == 'processing' %}
+    <form method="post" action="{% url 'change_action' c.pk 'done' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><input name="outcome" placeholder="Note (optional)" size="16"><button class="btn small">Done</button></form>
+    <form method="post" action="{% url 'change_action' c.pk 'release' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><button class="btn small ghost">Put back</button></form>
+  {% endif %}
+{% endwith %}{% endif %}
+</div>

@@ -53,3 +53,10 @@ admin.site.register([models.Insurer, models.Client, models.Adjustment, models.Br
 class AuditAdmin(admin.ModelAdmin):
     list_display = ('at', 'user', 'action', 'object_type', 'object_id')
     readonly_fields = [f.name for f in models.AuditEvent._meta.fields]
+
+
+@admin.register(models.PolicyChange)
+class PolicyChangeAdmin(admin.ModelAdmin):
+    list_display = ('policy', 'broker', 'status', 'requested_at', 'picked_by', 'done_at')
+    list_filter = ('status',)
+    raw_id_fields = ('policy', 'term')

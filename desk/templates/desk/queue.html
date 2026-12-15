@@ -1,9 +1,13 @@
-{% extends 'desk/base.html' %}
+{% extends 'desk/base.html' %}{% load desk_tags %}
 {% block title %}Upload queue{% endblock %}
 {% block content %}
-<h1>Upload queue</h1><p class="sub">Policies brokers and staff have added. Upload each to head office, then enter the policy number when it's issued.</p>
-<h2>Waiting to be uploaded ({{ submitted|length }})</h2>
-{% include 'desk/_terms_table.html' with rows=submitted show_broker=1 queue=1 actions='desk/_queue_actions.html' %}
-<h2 id="uploaded">Uploaded, waiting for a policy # ({{ uploaded|length }})</h2>
-{% include 'desk/_terms_table.html' with rows=uploaded show_broker=1 queue=1 actions='desk/_queue_actions.html' %}
+<h1>Upload queue</h1>
+<p class="sub">New policies and policy changes (PCH) from brokers and staff. <b>Pick up</b> an item so everyone can see it is being worked on, then enter the policy # and mark it <b>uploaded</b> (a PCH is marked <b>done</b>).</p>
+{% include 'desk/_legend.html' %}
+<h2>Waiting to be picked up ({{ waiting|length }})</h2>
+{% include 'desk/_queue_table.html' with rows=waiting stage='waiting' %}
+<h2 id="processing">Processing ({{ processing|length }}) <a class="small" style="font-weight:400" href="?{% if not mine %}mine=1{% endif %}#processing">{% if mine %}Show everyone's{% else %}Show only mine{% endif %}</a></h2>
+{% include 'desk/_queue_table.html' with rows=processing stage='processing' %}
+<h2>Finished in the last 7 days ({{ done|length }})</h2>
+{% include 'desk/_queue_table.html' with rows=done stage='done' %}
 {% endblock %}

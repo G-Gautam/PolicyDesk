@@ -14,11 +14,11 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from . import services
-from .forms import (AdjustmentForm, AssignForm, BrokerForm, ChargebackForm, IntakeForm, InviteForm, PolicyEditForm,
-                    PolicyNumberForm, RateForm, StatementFiguresForm, StatementUploadForm, TermEditForm)
+from .forms import (AdjustmentForm, AssignForm, BrokerForm, ChangeRequestForm, ChargebackForm, IntakeForm, InviteForm,
+                    PolicyEditForm, PolicyNumberForm, RateForm, StatementFiguresForm, StatementUploadForm, TermEditForm)
 from .invites import send_invite
-from .models import (Adjustment, AuditEvent, Broker, BrokerStatement, Client, Insurer, Policy, PolicyTerm, Statement,
-                     StatementLine, audit, month_start)
+from .models import (Adjustment, AuditEvent, Broker, BrokerStatement, Client, Insurer, Policy, PolicyChange, PolicyTerm,
+                     Statement, StatementLine, audit, month_start)
 from .roles import OWNERS, STAFF, broker_of, is_office, is_owner, member_required, office_required, owner_required
 
 
@@ -27,6 +27,9 @@ def _month(s, default=None):
         return dt.date.fromisoformat(s + '-01') if s else default
     except ValueError:
         return default
+
+
+CHANGEABLE = (PolicyTerm.PROCESSING, PolicyTerm.UPLOADED, PolicyTerm.PAID)   # a PCH only makes sense once it's going in
 
 
 def _term_or_404(request, pk):
@@ -48,7 +51,9 @@ def home(request):
         open_qs = PolicyTerm.objects.filter(status__in=PolicyTerm.OPEN)
         ctx.update(
             to_upload=PolicyTerm.objects.filter(status=PolicyTerm.SUBMITTED).count(),
-            need_number=PolicyTerm.objects.filter(status=PolicyTerm.UPLOADED).count(),
+            processing=PolicyTerm.objects.filter(status=PolicyTerm.PROCESSING).count(),
+            pch_waiting=PolicyChange.objects.filter(status=PolicyChange.SUBMITTED).count(),
+            pch_processing=PolicyChange.objects.filter(status=PolicyChange.PROCESSING).count(),
             renewals_this=PolicyTerm.objects.filter(status=PolicyTerm.EXPECTED, intake_month=this_month).count(),
             renewals_due_next=services.renewals_due(services.add_months(this_month, 1)).count(),
             open_count=open_qs.count(),
@@ -67,7 +72,8 @@ def home(request):
     if me:
         mine = PolicyTerm.objects.filter(broker=me)
         ctx.update(me=me, my_open=mine.filter(status__in=PolicyTerm.OPEN).count(),
-                   my_waiting=mine.filter(status=PolicyTerm.SUBMITTED).count(),
+                   my_waiting=mine.filter(status__in=PolicyTerm.IN_QUEUE).count(),
+                   my_changes=PolicyChange.objects.filter(broker=me).exclude(status=PolicyChange.DONE).count(),
                    my_recent=mine.select_related('policy__client', 'policy__insurer').order_by('-intake_month', '-id')[:8],
                    my_statement=BrokerStatement.objects.filter(broker=me, statement__status=Statement.APPROVED)
                    .select_related('statement').order_by('-statement__month').first())
@@ -168,6 +174,8 @@ def term_detail(request, pk):
     events = AuditEvent.objects.filter(object_type='PolicyTerm', object_id=str(t.pk))[:20]
     return render(request, 'desk/term_detail.html', dict(
         t=t, lines=lines, chain=chain, events=events, number_form=PolicyNumberForm(initial={'policy_number': t.policy.policy_number}),
+        changes=t.policy.changes.select_related('requested_by', 'picked_by', 'done_by'),
+        change_form=ChangeRequestForm(), can_request_change=t.status in CHANGEABLE,
         can_edit=is_office(request.user) or (t.status == PolicyTerm.SUBMITTED and t.broker == broker_of(request.user))))
 
 
@@ -177,25 +185,37 @@ def term_action(request, pk, action):
     t = _term_or_404(request, pk)
     office = is_office(request.user)
     now = timezone.now()
-    if action == 'uploaded' and office and t.status in (PolicyTerm.SUBMITTED, PolicyTerm.EXPECTED):
-        t.status, t.uploaded_by, t.uploaded_at = PolicyTerm.UPLOADED, request.user, now
-    elif action == 'issued' and office and t.status in PolicyTerm.OPEN:
-        f = PolicyNumberForm(request.POST)
+    back = request.POST.get('next') or reverse('term_detail', args=[t.pk])
+    if action == 'pickup' and office and t.status in (PolicyTerm.SUBMITTED, PolicyTerm.EXPECTED):
+        t.status, t.picked_by, t.picked_at = PolicyTerm.PROCESSING, request.user, now
+    elif action == 'release' and office and t.status == PolicyTerm.PROCESSING:
+        t.status, t.picked_by, t.picked_at = PolicyTerm.SUBMITTED, None, None
+    elif action == 'uploaded' and office and t.status in (PolicyTerm.SUBMITTED, PolicyTerm.EXPECTED, PolicyTerm.PROCESSING):
+        f = PolicyNumberForm(request.POST)           # uploading ends with the policy number
         if not f.is_valid():
-            messages.error(request, 'Enter the policy number.')
-            return redirect(request.POST.get('next') or reverse('term_detail', args=[t.pk]))
+            messages.error(request, 'Enter the policy number to mark it uploaded.')
+            return redirect(back)
         p = t.policy
         p.policy_number = f.cleaned_data['policy_number'].strip()
         p.save(update_fields=['policy_number'])
-        if not t.uploaded_at:
-            t.uploaded_by, t.uploaded_at = request.user, now
-        t.status = PolicyTerm.ISSUED
+        if not t.picked_by_id:
+            t.picked_by, t.picked_at = request.user, now
+        t.status, t.uploaded_by, t.uploaded_at = PolicyTerm.UPLOADED, request.user, now
+    elif action == 'number' and office and t.status in PolicyTerm.OPEN:
+        f = PolicyNumberForm(request.POST)          # fix a typo in the policy number; the status stays as it is
+        if not f.is_valid():
+            messages.error(request, 'Enter the policy number.')
+            return redirect(back)
+        p = t.policy
+        p.policy_number = f.cleaned_data['policy_number'].strip()
+        p.save(update_fields=['policy_number'])
     elif action == 'lost' and office and t.status in PolicyTerm.OPEN:
         t.status = PolicyTerm.LOST
     elif action == 'cancelled' and office and t.status in PolicyTerm.OPEN:
         t.status = PolicyTerm.CANCELLED
     elif action == 'reopen' and is_owner(request.user) and t.status in (PolicyTerm.LOST, PolicyTerm.CANCELLED):
-        t.status = PolicyTerm.ISSUED if t.policy.policy_number else PolicyTerm.SUBMITTED
+        t.status = PolicyTerm.UPLOADED if t.policy.policy_number else PolicyTerm.SUBMITTED
+        t.picked_by, t.picked_at = None, None
     elif action == 'withdraw' and t.status == PolicyTerm.SUBMITTED and (office or t.broker == broker_of(request.user)):
         audit(request.user, 'withdrew', t, str(t))
         policy = t.policy
@@ -209,7 +229,58 @@ def term_action(request, pk, action):
     t.save()
     audit(request.user, action, t, str(t))
     messages.success(request, '%s: %s' % (t.policy.client.name, t.get_status_display()))
-    return redirect(request.POST.get('next') or reverse('term_detail', args=[t.pk]))
+    return redirect(back)
+
+
+# ------------------------------------------------------------------ policy changes (PCH)
+
+@require_POST
+@member_required
+def change_new(request, pk):
+    t = _term_or_404(request, pk)                       # a broker can only reach their own policies
+    if t.status not in CHANGEABLE:
+        raise PermissionDenied
+    f = ChangeRequestForm(request.POST)
+    if not f.is_valid():
+        messages.error(request, 'Describe the change you need.')
+        return redirect('term_detail', t.pk)
+    c = PolicyChange.objects.create(policy=t.policy, term=t, broker=t.broker or t.policy.broker,
+                                    request=f.cleaned_data['request'].strip(), requested_by=request.user)
+    audit(request.user, 'requested change', c, '%s: %s' % (t.policy, c.request[:80]))
+    messages.success(request, 'Change request sent. It is in the upload queue as a PCH.')
+    return redirect('term_detail', t.pk)
+
+
+@require_POST
+@member_required
+def change_action(request, pk, action):
+    c = get_object_or_404(PolicyChange.objects.select_related('policy__client'), pk=pk)
+    office = is_office(request.user)
+    mine = c.broker_id is not None and c.broker_id == getattr(broker_of(request.user), 'id', None)
+    if not (office or mine):
+        raise Http404
+    now = timezone.now()
+    back = request.POST.get('next') or (reverse('term_detail', args=[c.term_id]) if c.term_id else reverse('upload_queue'))
+    if action == 'pickup' and office and c.status == PolicyChange.SUBMITTED:
+        c.status, c.picked_by, c.picked_at = PolicyChange.PROCESSING, request.user, now
+    elif action == 'release' and office and c.status == PolicyChange.PROCESSING:
+        c.status, c.picked_by, c.picked_at = PolicyChange.SUBMITTED, None, None
+    elif action == 'done' and office and c.status in (PolicyChange.SUBMITTED, PolicyChange.PROCESSING):
+        if not c.picked_by_id:
+            c.picked_by, c.picked_at = request.user, now
+        c.status, c.done_by, c.done_at = PolicyChange.DONE, request.user, now
+        c.outcome = request.POST.get('outcome', '').strip()[:2000]
+    elif action == 'withdraw' and c.status == PolicyChange.SUBMITTED:
+        audit(request.user, 'withdrew change', c, str(c))
+        c.delete()
+        messages.success(request, 'Change request withdrawn.')
+        return redirect(back)
+    else:
+        raise PermissionDenied
+    c.save()
+    audit(request.user, action + ' change', c, str(c))
+    messages.success(request, 'PCH for %s: %s' % (c.policy.client.name, c.get_status_display()))
+    return redirect(back)
 
 
 @member_required
@@ -237,9 +308,29 @@ def term_edit(request, pk):
 
 @office_required
 def upload_queue(request):
-    sub = PolicyTerm.objects.filter(status=PolicyTerm.SUBMITTED).select_related('policy__client', 'policy__insurer', 'broker').order_by('submitted_at')
-    up = PolicyTerm.objects.filter(status=PolicyTerm.UPLOADED).select_related('policy__client', 'policy__insurer', 'broker').order_by('uploaded_at')
-    return render(request, 'desk/queue.html', dict(submitted=sub, uploaded=up))
+    """Waiting -> Processing -> done, for new uploads and for PCH change requests together."""
+    sel = ('policy__client', 'policy__insurer', 'broker', 'picked_by')
+    csel = ('policy__client', 'policy__insurer', 'broker', 'picked_by', 'requested_by', 'term')
+    week = timezone.now() - dt.timedelta(days=7)
+    mine = request.GET.get('mine') == '1'
+
+    def rows(terms, changes, key_t, key_c):
+        out = [dict(kind='term', o=o, since=getattr(o, key_t)) for o in terms] + \
+              [dict(kind='change', o=o, since=getattr(o, key_c)) for o in changes]
+        return sorted(out, key=lambda r: r['since'] or timezone.now())
+
+    waiting = rows(PolicyTerm.objects.filter(status=PolicyTerm.SUBMITTED).select_related(*sel),
+                   PolicyChange.objects.filter(status=PolicyChange.SUBMITTED).select_related(*csel),
+                   'submitted_at', 'requested_at')
+    pt = PolicyTerm.objects.filter(status=PolicyTerm.PROCESSING).select_related(*sel)
+    pc = PolicyChange.objects.filter(status=PolicyChange.PROCESSING).select_related(*csel)
+    if mine:
+        pt, pc = pt.filter(picked_by=request.user), pc.filter(picked_by=request.user)
+    processing = rows(pt, pc, 'picked_at', 'picked_at')
+    done = rows(PolicyTerm.objects.filter(status=PolicyTerm.UPLOADED, uploaded_at__gte=week).select_related(*sel),
+                PolicyChange.objects.filter(status=PolicyChange.DONE, done_at__gte=week).select_related(*csel),
+                'uploaded_at', 'done_at')[::-1]
+    return render(request, 'desk/queue.html', dict(waiting=waiting, processing=processing, done=done, mine=mine))
 
 
 @office_required
@@ -307,7 +398,7 @@ def statement_detail(request, pk):
     by_bucket = {b: s.lines.filter(bucket=b).aggregate(n=Count('id'), c=Sum('commission'), p=Sum('producer_pay'))
                  for b, _ in StatementLine.BUCKETS}
     return render(request, 'desk/statement_detail.html', dict(
-        s=s, r=services.reconciliation(s), counts=counts, by_bucket=by_bucket, buckets=StatementLine.BUCKETS,
+        s=s, r=services.reconciliation(s), counts=counts, by_bucket=by_bucket, buckets=StatementLine.BUCKETS, bucket_help=StatementLine.BUCKET_HELP,
         totals=services.broker_totals(s), adjustments=s.adjustments.select_related('broker'),
         figures=StatementFiguresForm(instance=s), adj_form=AdjustmentForm(), cb_form=ChargebackForm(),
         flagged=s.lines.exclude(flags='').count(),

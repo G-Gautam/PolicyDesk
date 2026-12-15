@@ -79,19 +79,92 @@ class RoleTests(TestCase):
         self.assertIn('hana@x.com', to)             # falls back to their login's email
         self.assertTrue(all(m.attachments[0][2] == 'application/pdf' for m in mail.outbox))
 
-    def test_intake_to_issued(self):
+    def test_intake_to_uploaded(self):
+        """Waiting -> (staff picks up) Processing -> (policy # entered) Uploaded. There is no Issued state."""
         self.client.force_login(self.bob)
-        r = self.client.post(reverse('intake_new'), dict(
+        self.client.post(reverse('intake_new'), dict(
             client_name='New Person', line='Home', kind='NBS', term_start='2026-12-03', premium='800', new_insurer='Gore'))
         t = PolicyTerm.objects.get(policy__client__name='New Person')
         self.assertEqual((t.broker, t.status, t.intake_month), (self.w['bob'], 'submitted', dt.date(2026, 12, 1)))
-        # a broker can't mark it uploaded
-        self.assertEqual(self.client.post(reverse('term_action', args=[t.pk, 'uploaded'])).status_code, 403)
+        for act in ('pickup', 'uploaded'):          # a broker can't do the office's work
+            self.assertEqual(self.client.post(reverse('term_action', args=[t.pk, act])).status_code, 403)
         self.client.force_login(self.staff)
-        self.client.post(reverse('term_action', args=[t.pk, 'uploaded']))
-        self.client.post(reverse('term_action', args=[t.pk, 'issued']), dict(policy_number='G-123'))
+        self.client.post(reverse('term_action', args=[t.pk, 'pickup']))
         t.refresh_from_db()
-        self.assertEqual((t.status, t.policy.policy_number), ('issued', 'G-123'))
+        self.assertEqual((t.status, t.picked_by), ('processing', self.staff))
+        self.assertContains(self.client.get(reverse('upload_queue')), 'New Person')
+        # marking uploaded needs a policy number
+        self.client.post(reverse('term_action', args=[t.pk, 'uploaded']), dict(policy_number=''))
+        t.refresh_from_db()
+        self.assertEqual(t.status, 'processing')
+        self.client.post(reverse('term_action', args=[t.pk, 'uploaded']), dict(policy_number='G-123'))
+        t.refresh_from_db()
+        self.assertEqual((t.status, t.policy.policy_number, t.uploaded_by), ('uploaded', 'G-123', self.staff))
+        self.assertNotIn('issued', [v for v, _ in PolicyTerm.STATUSES])
+
+    def test_put_back_returns_to_waiting(self):
+        t = self.w['terms']['bob_pending']
+        self.client.force_login(self.staff)
+        self.client.post(reverse('term_action', args=[t.pk, 'pickup']))
+        self.client.post(reverse('term_action', args=[t.pk, 'release']))
+        t.refresh_from_db()
+        self.assertEqual((t.status, t.picked_by), ('submitted', None))
+
+    def test_pch_change_request_flow(self):
+        from desk.models import PolicyChange
+        t = self.w['terms']['bob_nov']                      # Bob's uploaded policy
+        self.client.force_login(self.bob)
+        self.client.post(reverse('change_new', args=[t.pk]), dict(request='Add a driver, effective Dec 20.'))
+        c = PolicyChange.objects.get()
+        self.assertEqual((c.status, c.broker, c.policy), ('submitted', self.w['bob'], t.policy))
+        self.assertContains(self.client.get(reverse('term_detail', args=[t.pk])), 'Add a driver')
+        # another broker can't ask for a change on Bob's policy, nor touch Bob's request
+        self.client.force_login(self.hana)
+        self.assertEqual(self.client.post(reverse('change_new', args=[t.pk]), dict(request='x')).status_code, 404)
+        self.assertEqual(self.client.post(reverse('change_action', args=[c.pk, 'pickup'])).status_code, 404)
+        # Bob can't pick it up or finish it
+        self.client.force_login(self.bob)
+        self.assertEqual(self.client.post(reverse('change_action', args=[c.pk, 'pickup'])).status_code, 403)
+        # staff see it in the queue marked PCH, pick it up, finish it
+        self.client.force_login(self.staff)
+        q = self.client.get(reverse('upload_queue'))
+        self.assertContains(q, 'PCH')
+        self.assertContains(q, 'Add a driver')
+        self.client.post(reverse('change_action', args=[c.pk, 'pickup']))
+        c.refresh_from_db()
+        self.assertEqual((c.status, c.picked_by), ('processing', self.staff))
+        self.client.post(reverse('change_action', args=[c.pk, 'done']), dict(outcome='Confirmed with Aviva'))
+        c.refresh_from_db()
+        self.assertEqual((c.status, c.done_by, c.outcome), ('done', self.staff, 'Confirmed with Aviva'))
+        self.client.force_login(self.bob)
+        self.assertContains(self.client.get(reverse('term_detail', args=[t.pk])), 'Confirmed with Aviva')
+
+    def test_pch_withdraw_only_while_waiting(self):
+        from desk.models import PolicyChange
+        t = self.w['terms']['bob_nov']
+        self.client.force_login(self.bob)
+        self.client.post(reverse('change_new', args=[t.pk]), dict(request='one'))
+        self.client.post(reverse('change_new', args=[t.pk]), dict(request='two'))
+        one, two = PolicyChange.objects.order_by('id')
+        self.client.post(reverse('change_action', args=[one.pk, 'withdraw']))
+        self.assertFalse(PolicyChange.objects.filter(pk=one.pk).exists())
+        self.client.force_login(self.staff)
+        self.client.post(reverse('change_action', args=[two.pk, 'pickup']))
+        self.client.force_login(self.bob)
+        self.assertEqual(self.client.post(reverse('change_action', args=[two.pk, 'withdraw'])).status_code, 403)
+
+    def test_no_change_request_before_upload_starts(self):
+        t = self.w['terms']['bob_pending']                  # still waiting to upload
+        self.client.force_login(self.bob)
+        self.assertEqual(self.client.post(reverse('change_new', args=[t.pk]), dict(request='x')).status_code, 403)
+
+    def test_payroll_outcomes_have_names_not_letters(self):
+        self.client.force_login(self.owner)
+        for url in (reverse('statement_detail', args=[self.s.pk]), reverse('statement_lines', args=[self.s.pk])):
+            html = self.client.get(url).content.decode()
+            self.assertIn('Paid', html)
+            self.assertNotIn('Pays a term', html)
+            self.assertNotRegex(html, r'>A0?<|>[BCDM]<')
 
     def test_broker_cannot_submit_for_someone_else(self):
         self.client.force_login(self.bob)

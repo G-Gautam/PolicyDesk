@@ -71,6 +71,11 @@ class PolicyNumberForm(forms.Form):
     policy_number = forms.CharField(max_length=40, label='Policy #')
 
 
+class ChangeRequestForm(forms.Form):
+    request = forms.CharField(widget=forms.Textarea(attrs={'rows': 3, 'placeholder': 'What needs to change? e.g. add a driver, '
+                              'new address, cancel effective Jan 5...'}), label='Change needed', max_length=4000)
+
+
 class StatementUploadForm(forms.Form):
     month = MonthField(label='Statement month', help_text='The month on the head office statement')
     pdf = forms.FileField(label='Head office statement (PrdRpt PDF)')
