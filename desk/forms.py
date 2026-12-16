@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from django import forms
 
-from .models import Adjustment, Broker, Insurer, Policy, PolicyTerm, Rate, Statement
+from .models import Adjustment, Broker, Insurer, Policy, PolicyChange, PolicyTerm, Rate, Statement
 
 
 class DateInput(forms.DateInput):
@@ -74,6 +74,12 @@ class PolicyNumberForm(forms.Form):
 class ChangeRequestForm(forms.Form):
     request = forms.CharField(widget=forms.Textarea(attrs={'rows': 3, 'placeholder': 'What needs to change? e.g. add a driver, '
                               'new address, cancel effective Jan 5...'}), label='Change needed', max_length=4000)
+    urgency = forms.ChoiceField(choices=PolicyChange.URGENCIES, initial=PolicyChange.GREEN, widget=forms.RadioSelect,
+                                label='How urgent?')
+
+
+class UrgencyForm(forms.Form):
+    urgency = forms.ChoiceField(choices=PolicyChange.URGENCIES)
 
 
 class StatementUploadForm(forms.Form):

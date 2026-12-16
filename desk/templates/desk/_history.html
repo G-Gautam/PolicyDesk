@@ -1,0 +1,8 @@
+{% load desk_tags %}<div class="tablecard"><table class="hist"><thead><tr><th>When</th><th>Who</th><th>What happened</th>{% if show_subject %}<th>About</th>{% endif %}<th>Details</th></tr></thead><tbody>
+{% for e in events %}<tr>
+<td class="nowrap small">{{ e.at|date:"M j, Y" }}<div class="muted">{{ e.at|date:"g:i a" }}</div></td>
+<td class="nowrap">{{ e.user|who:"System" }}</td>
+<td><b>{{ e.label }}</b></td>
+{% if show_subject %}<td class="small">{% with l=e.link %}{% if l.0 and l.1 %}<a href="{% url l.0 l.1 %}">{{ e.subject|default:e.object_type }}</a>{% else %}{{ e.subject|default:e.object_type }}{% endif %}{% endwith %}</td>{% endif %}
+<td class="small">{% for f, before, after in e.changes %}<div class="chg"><span class="muted">{{ f }}:</span> {% if before %}<span class="was">{{ before }}</span> <span class="muted">→</span> {% endif %}<b>{{ after|default:"(blank)" }}</b></div>{% endfor %}{% if e.detail %}<div class="hdetail">{{ e.detail }}</div>{% endif %}{% if not e.changes and not e.detail %}<span class="muted">—</span>{% endif %}</td>
+</tr>{% empty %}<tr><td colspan="5" class="empty">Nothing yet.</td></tr>{% endfor %}</tbody></table></div>

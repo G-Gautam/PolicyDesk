@@ -1,9 +1,8 @@
 {% extends 'desk/base.html' %}
 {% block title %}Activity{% endblock %}
 {% block content %}
-<h1>Activity</h1><p class="sub">Every change made in the app, newest first.</p>
-<div class="tablecard"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>On</th><th>Detail</th></tr></thead><tbody>
-{% for e in page.object_list %}<tr><td class="small">{{ e.at|date:"M j, Y H:i" }}</td><td>{{ e.user|default:"system" }}</td><td>{{ e.action }}</td><td class="small">{% if e.object_type == 'PolicyTerm' %}<a href="{% url 'term_detail' e.object_id %}">policy</a>{% elif e.object_type == 'Statement' %}<a href="{% url 'statement_detail' e.object_id %}">statement</a>{% else %}{{ e.object_type }}{% endif %}</td><td class="small muted">{{ e.detail|truncatechars:160 }}</td></tr>
-{% empty %}<tr><td colspan="5" class="empty">Nothing yet.</td></tr>{% endfor %}</tbody></table></div>
+<h1>Activity</h1><p class="sub">Every change made in the app, newest first: who did it, what it was about, and what changed from → to.</p>
+<form method="get" class="actions" style="margin:0 0 14px"><input name="q" value="{{ q }}" placeholder="Search a client, policy #, person or action" size="40"><button class="btn small">Search</button>{% if q %} <a href="{% url 'audit_log' %}" class="small">Clear</a>{% endif %}</form>
+{% include 'desk/_history.html' with events=page.object_list show_subject=True %}
 {% include 'desk/_pager.html' %}
 {% endblock %}

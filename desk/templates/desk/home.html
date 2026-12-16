@@ -7,7 +7,7 @@
 <div class="tiles">
   <a class="tile {% if to_upload %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ to_upload }}</div><div class="l">new policies waiting to be picked up</div></a>
   <a class="tile" href="{% url 'upload_queue' %}#processing"><div class="n">{{ processing }}</div><div class="l">processing upload</div></a>
-  <a class="tile {% if pch_waiting %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ pch_waiting }}</div><div class="l">PCH changes waiting{% if pch_processing %} ({{ pch_processing }} in progress){% endif %}</div></a>
+  <a class="tile {% if pch_waiting %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ pch_waiting }}</div><div class="l">PCH changes waiting{% if pch_processing %} ({{ pch_processing }} in progress){% endif %}{% if pch_red %}<div><span class="urg urg-red"><i></i>{{ pch_red }} urgent</span></div>{% endif %}</div></a>
   <a class="tile" href="{% url 'renewals' %}"><div class="n">{{ renewals_due_next }}</div><div class="l">renewals due next month without a renewal yet</div></a>
   <a class="tile" href="{% url 'policy_list' %}?status=open"><div class="n">{{ open_count }}</div><div class="l">open policies not yet paid</div></a>
 </div>

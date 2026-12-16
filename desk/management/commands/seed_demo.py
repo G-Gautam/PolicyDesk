@@ -19,7 +19,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from desk import services
 from desk.models import (Adjustment, AuditEvent, Broker, BrokerStatement, Client, Insurer, Policy, PolicyChange, PolicyTerm,
-                         Rate, Statement, StatementLine, month_start)
+                         Rate, Statement, StatementLine, audit, month_start)
 from desk.roles import OWNERS, STAFF
 
 PASSWORD = 'demo-password-1'
@@ -228,25 +228,46 @@ class Command(BaseCommand):
             start = today + dt.timedelta(days=self.rng.randint(1, 14))
             t = self.term(b, self.client(), self.pnum(line) if st == PolicyTerm.UPLOADED else '', line, start, st, prem, intake=cur,
                           submitted_at=now - dt.timedelta(hours=hrs), source=PolicyTerm.APP)
+            t.submitted_by = b.user
             if st == PolicyTerm.PROCESSING:
                 t.picked_by, t.picked_at = staff, now - dt.timedelta(hours=hrs // 3)
             if st == PolicyTerm.UPLOADED:
                 t.picked_by, t.picked_at, t.uploaded_by, t.uploaded_at = staff, now - dt.timedelta(hours=60), staff, now - dt.timedelta(hours=48)
             t.save()
+            self.event(b.user, 'Added for upload', t, t.submitted_at, detail='%s · starts %s · premium $%s · broker %s' % (
+                t.get_kind_display(), t.term_start.strftime('%b %-d, %Y'), '{:,.2f}'.format(t.premium), b),
+                changes=[('Status', '', 'Waiting to upload')])
+            if t.picked_at:
+                self.event(staff, 'Picked up for upload', t, t.picked_at, changes=[('Status', 'Waiting to upload', 'Processing upload')])
+            if t.uploaded_at:
+                self.event(staff, 'Marked uploaded', t, t.uploaded_at, changes=[
+                    ('Status', 'Processing upload', 'Uploaded'), ('Policy #', '', t.policy.policy_number)])
         self.term(sanjay, self.client(), self.pnum('Auto'), 'Auto', add_months(cur, -13).replace(day=10), PolicyTerm.LOST, 1200)
         # PCH requests on policies that are already uploaded or paid
         mine = list(PolicyTerm.objects.filter(status__in=[PolicyTerm.PAID, PolicyTerm.UPLOADED], broker__in=[bob, priya, hana])
                     .order_by('-term_start')[:4])
         asks = ['Add my daughter Maya as a named driver, effective next week.', 'New mailing address: 14 Elm St, Orangeville.',
                 'Client wants to cancel effective Jan 5. Please send the cancellation form.', 'Increase contents coverage to $60,000.']
-        for t, ask, st, hrs in zip(mine, asks, ('submitted', 'processing', 'done', 'submitted'), (5, 26, 90, 55)):
-            c = PolicyChange.objects.create(policy=t.policy, term=t, broker=t.broker, request=ask, status=st,
+        for t, ask, st, hrs, urg in zip(mine, asks, ('submitted', 'processing', 'done', 'submitted'), (5, 26, 90, 55),
+                                        ('red', 'yellow', 'green', 'yellow')):
+            c = PolicyChange.objects.create(policy=t.policy, term=t, broker=t.broker, request=ask, status=st, urgency=urg,
                                             requested_by=t.broker.user or owner, requested_at=now - dt.timedelta(hours=hrs))
+            self.event(c.requested_by, 'Requested a change (PCH)', c, c.requested_at, detail=ask,
+                       changes=[('Urgency', '', c.get_urgency_display()), ('Status', '', 'Waiting')])
             if st in ('processing', 'done'):
                 c.picked_by, c.picked_at = staff, now - dt.timedelta(hours=hrs - 4)
             if st == 'done':
                 c.done_by, c.done_at, c.outcome = staff, now - dt.timedelta(hours=hrs - 20), 'Updated with the insurer, confirmation emailed.'
             c.save()
+            if c.picked_at:
+                self.event(staff, 'Picked up PCH', c, c.picked_at, changes=[('Status', 'Waiting', 'Processing')])
+            if c.done_at:
+                self.event(staff, 'Finished PCH', c, c.done_at, detail='Note: ' + c.outcome, changes=[('Status', 'Processing', 'Done')])
+
+    def event(self, user, action, obj, when, **kw):
+        """A history entry dated in the past, so the demo timeline reads naturally."""
+        e = audit(user, action, obj, **kw)
+        AuditEvent.objects.filter(pk=e.pk).update(at=when)
 
     # --------------------------------------------------------------- statement
     def statement(self, rows, m, today):

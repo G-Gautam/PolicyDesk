@@ -1,4 +1,5 @@
 import datetime as dt
+from urllib.parse import urlencode
 from decimal import Decimal
 
 from django.contrib import messages
@@ -15,7 +16,9 @@ from django.views.decorators.http import require_POST
 
 from . import services
 from .forms import (AdjustmentForm, AssignForm, BrokerForm, ChangeRequestForm, ChargebackForm, IntakeForm, InviteForm,
-                    PolicyEditForm, PolicyNumberForm, RateForm, StatementFiguresForm, StatementUploadForm, TermEditForm)
+                    PolicyEditForm, PolicyNumberForm, RateForm, StatementFiguresForm, StatementUploadForm, TermEditForm,
+                    UrgencyForm)
+from .history import form_changes, pct
 from .invites import send_invite
 from .models import (Adjustment, AuditEvent, Broker, BrokerStatement, Client, Insurer, Policy, PolicyChange, PolicyTerm,
                      Statement, StatementLine, audit, month_start)
@@ -53,6 +56,7 @@ def home(request):
             to_upload=PolicyTerm.objects.filter(status=PolicyTerm.SUBMITTED).count(),
             processing=PolicyTerm.objects.filter(status=PolicyTerm.PROCESSING).count(),
             pch_waiting=PolicyChange.objects.filter(status=PolicyChange.SUBMITTED).count(),
+            pch_red=PolicyChange.objects.exclude(status=PolicyChange.DONE).filter(urgency=PolicyChange.RED).count(),
             pch_processing=PolicyChange.objects.filter(status=PolicyChange.PROCESSING).count(),
             renewals_this=PolicyTerm.objects.filter(status=PolicyTerm.EXPECTED, intake_month=this_month).count(),
             renewals_due_next=services.renewals_due(services.add_months(this_month, 1)).count(),
@@ -157,7 +161,11 @@ def intake_new(request):
                 premium=c['premium'], intake_month=month_start(c['term_start']), renewal_of=renew_of,
                 notes=c['notes'], submitted_by=request.user,
                 status=PolicyTerm.SUBMITTED)
-            audit(request.user, 'submitted', t, '%s for %s' % (policy, broker))
+            audit(request.user, 'Added next term for upload' if renew_of else 'Added for upload', t,
+                  detail=' · '.join(x for x in [
+                      t.get_kind_display(), str(policy.insurer or ins or ''), 'starts %s' % t.term_start.strftime('%b %-d, %Y'),
+                      'premium $%s' % ('{:,.2f}'.format(t.premium) if t.premium is not None else '-'),
+                      'broker %s' % (broker or '-'), ('note: %s' % t.notes) if t.notes else ''] if x))
         messages.success(request, 'Added. It is now in the upload queue.')
         return redirect('term_detail', t.pk)
     return render(request, 'desk/intake.html', dict(form=form, renew_of=renew_of))
@@ -171,11 +179,13 @@ def term_detail(request, pk):
     if not is_office(request.user):
         lines = lines.filter(statement__status=Statement.APPROVED)
     chain = list(t.policy.terms.select_related('broker').order_by('term_start', 'id'))
-    events = AuditEvent.objects.filter(object_type='PolicyTerm', object_id=str(t.pk))[:20]
+    events = AuditEvent.objects.filter(Q(policy=t.policy) | Q(object_type='PolicyTerm', object_id=str(t.pk))) \
+        .select_related('user')[:200]
     return render(request, 'desk/term_detail.html', dict(
         t=t, lines=lines, chain=chain, events=events, number_form=PolicyNumberForm(initial={'policy_number': t.policy.policy_number}),
         changes=t.policy.changes.select_related('requested_by', 'picked_by', 'done_by'),
-        change_form=ChangeRequestForm(), can_request_change=t.status in CHANGEABLE,
+        change_form=ChangeRequestForm(), can_request_change=t.status in CHANGEABLE, urgencies=PolicyChange.URGENCIES,
+        my_broker_id=getattr(broker_of(request.user), 'id', None),
         can_edit=is_office(request.user) or (t.status == PolicyTerm.SUBMITTED and t.broker == broker_of(request.user))))
 
 
@@ -186,38 +196,57 @@ def term_action(request, pk, action):
     office = is_office(request.user)
     now = timezone.now()
     back = request.POST.get('next') or reverse('term_detail', args=[t.pk])
+    old_status, old_number = t.get_status_display(), t.policy.policy_number
+    label, detail = None, ''
+
+    def set_number():
+        f = PolicyNumberForm(request.POST)
+        if not f.is_valid():
+            return False
+        p = t.policy
+        p.policy_number = f.cleaned_data['policy_number'].strip()
+        p.save(update_fields=['policy_number'])
+        return True
+
     if action == 'pickup' and office and t.status in (PolicyTerm.SUBMITTED, PolicyTerm.EXPECTED):
         t.status, t.picked_by, t.picked_at = PolicyTerm.PROCESSING, request.user, now
+        label = 'Picked up for upload'
+        if t.submitted_at:
+            detail = 'Had been waiting %s' % _span(now - t.submitted_at)
     elif action == 'release' and office and t.status == PolicyTerm.PROCESSING:
+        if t.picked_by:
+            detail = 'Was being processed by %s%s' % (t.picked_by.get_full_name() or t.picked_by.username,
+                                                      ' for %s' % _span(now - t.picked_at) if t.picked_at else '')
         t.status, t.picked_by, t.picked_at = PolicyTerm.SUBMITTED, None, None
+        label = 'Put back in the queue'
     elif action == 'uploaded' and office and t.status in (PolicyTerm.SUBMITTED, PolicyTerm.EXPECTED, PolicyTerm.PROCESSING):
-        f = PolicyNumberForm(request.POST)           # uploading ends with the policy number
-        if not f.is_valid():
+        if not set_number():                         # uploading ends with the policy number
             messages.error(request, 'Enter the policy number to mark it uploaded.')
             return redirect(back)
-        p = t.policy
-        p.policy_number = f.cleaned_data['policy_number'].strip()
-        p.save(update_fields=['policy_number'])
         if not t.picked_by_id:
             t.picked_by, t.picked_at = request.user, now
+        if t.picked_at:
+            detail = 'Took %s from pick-up' % _span(now - t.picked_at)
         t.status, t.uploaded_by, t.uploaded_at = PolicyTerm.UPLOADED, request.user, now
+        label = 'Marked uploaded'
     elif action == 'number' and office and t.status in PolicyTerm.OPEN:
-        f = PolicyNumberForm(request.POST)          # fix a typo in the policy number; the status stays as it is
-        if not f.is_valid():
+        if not set_number():                         # fix a typo in the policy number; the status stays as it is
             messages.error(request, 'Enter the policy number.')
             return redirect(back)
-        p = t.policy
-        p.policy_number = f.cleaned_data['policy_number'].strip()
-        p.save(update_fields=['policy_number'])
+        label = 'Corrected policy #'
     elif action == 'lost' and office and t.status in PolicyTerm.OPEN:
-        t.status = PolicyTerm.LOST
+        t.status, label = PolicyTerm.LOST, 'Marked lost'
     elif action == 'cancelled' and office and t.status in PolicyTerm.OPEN:
-        t.status = PolicyTerm.CANCELLED
+        t.status, label = PolicyTerm.CANCELLED, 'Marked cancelled'
     elif action == 'reopen' and is_owner(request.user) and t.status in (PolicyTerm.LOST, PolicyTerm.CANCELLED):
         t.status = PolicyTerm.UPLOADED if t.policy.policy_number else PolicyTerm.SUBMITTED
         t.picked_by, t.picked_at = None, None
+        label = 'Reopened'
     elif action == 'withdraw' and t.status == PolicyTerm.SUBMITTED and (office or t.broker == broker_of(request.user)):
-        audit(request.user, 'withdrew', t, str(t))
+        audit(request.user, 'Withdrew upload request', t, detail='%s · starts %s · premium $%s · broker %s' % (
+            t.get_kind_display(), t.term_start.strftime('%b %-d, %Y'),
+            '{:,.2f}'.format(t.premium) if t.premium is not None else '-', t.broker or '-'),
+            changes=[('Status', old_status, 'Withdrawn')])
         policy = t.policy
         t.delete()
         if not policy.terms.exists():
@@ -227,9 +256,22 @@ def term_action(request, pk, action):
     else:
         raise PermissionDenied
     t.save()
-    audit(request.user, action, t, str(t))
+    audit(request.user, label, t, detail=detail,
+          changes=[('Status', old_status, t.get_status_display()), ('Policy #', old_number, t.policy.policy_number)])
     messages.success(request, '%s: %s' % (t.policy.client.name, t.get_status_display()))
     return redirect(back)
+
+
+def _span(delta):
+    """'40 minutes', '5 hours', '2 days'."""
+    secs = max(0, delta.total_seconds())
+    if secs < 3600:
+        n, unit = max(1, int(secs // 60)), 'minute'
+    elif secs < 86400:
+        n, unit = int(secs // 3600), 'hour'
+    else:
+        n, unit = int(secs // 86400), 'day'
+    return '%d %s%s' % (n, unit, '' if n == 1 else 's')
 
 
 # ------------------------------------------------------------------ policy changes (PCH)
@@ -242,13 +284,19 @@ def change_new(request, pk):
         raise PermissionDenied
     f = ChangeRequestForm(request.POST)
     if not f.is_valid():
-        messages.error(request, 'Describe the change you need.')
+        messages.error(request, 'Describe the change you need and pick how urgent it is.')
         return redirect('term_detail', t.pk)
     c = PolicyChange.objects.create(policy=t.policy, term=t, broker=t.broker or t.policy.broker,
-                                    request=f.cleaned_data['request'].strip(), requested_by=request.user)
-    audit(request.user, 'requested change', c, '%s: %s' % (t.policy, c.request[:80]))
-    messages.success(request, 'Change request sent. It is in the upload queue as a PCH.')
+                                    request=f.cleaned_data['request'].strip(), urgency=f.cleaned_data['urgency'],
+                                    requested_by=request.user)
+    audit(request.user, 'Requested a change (PCH)', c, detail=c.request,
+          changes=[('Urgency', '', c.get_urgency_display()), ('Status', '', c.get_status_display())])
+    messages.success(request, 'Change request sent (%s). It is in the upload queue as a PCH.' % c.urgency_word.lower())
     return redirect('term_detail', t.pk)
+
+
+def _change_mine(request, c):
+    return c.broker_id is not None and c.broker_id == getattr(broker_of(request.user), 'id', None)
 
 
 @require_POST
@@ -256,30 +304,46 @@ def change_new(request, pk):
 def change_action(request, pk, action):
     c = get_object_or_404(PolicyChange.objects.select_related('policy__client'), pk=pk)
     office = is_office(request.user)
-    mine = c.broker_id is not None and c.broker_id == getattr(broker_of(request.user), 'id', None)
+    mine = _change_mine(request, c)
     if not (office or mine):
         raise Http404
     now = timezone.now()
     back = request.POST.get('next') or (reverse('term_detail', args=[c.term_id]) if c.term_id else reverse('upload_queue'))
+    old_status, old_urgency = c.get_status_display(), c.get_urgency_display()
+    detail = ''
     if action == 'pickup' and office and c.status == PolicyChange.SUBMITTED:
         c.status, c.picked_by, c.picked_at = PolicyChange.PROCESSING, request.user, now
+        label, detail = 'Picked up PCH', 'Had been waiting %s' % _span(now - c.requested_at)
     elif action == 'release' and office and c.status == PolicyChange.PROCESSING:
+        if c.picked_by:
+            detail = 'Was being processed by %s' % (c.picked_by.get_full_name() or c.picked_by.username)
         c.status, c.picked_by, c.picked_at = PolicyChange.SUBMITTED, None, None
+        label = 'Put PCH back in the queue'
     elif action == 'done' and office and c.status in (PolicyChange.SUBMITTED, PolicyChange.PROCESSING):
         if not c.picked_by_id:
             c.picked_by, c.picked_at = request.user, now
         c.status, c.done_by, c.done_at = PolicyChange.DONE, request.user, now
         c.outcome = request.POST.get('outcome', '').strip()[:2000]
+        label = 'Finished PCH'
+        detail = ('Note: %s · ' % c.outcome if c.outcome else '') + 'took %s from request' % _span(now - c.requested_at)
+    elif action == 'urgency' and c.status != PolicyChange.DONE and (office or mine):
+        f = UrgencyForm(request.POST)
+        if not f.is_valid():
+            raise PermissionDenied
+        c.urgency = f.cleaned_data['urgency']
+        label = 'Changed PCH urgency'
     elif action == 'withdraw' and c.status == PolicyChange.SUBMITTED:
-        audit(request.user, 'withdrew change', c, str(c))
+        audit(request.user, 'Withdrew PCH', c, detail=c.request,
+              changes=[('Status', old_status, 'Withdrawn'), ('Urgency', old_urgency, old_urgency)])
         c.delete()
         messages.success(request, 'Change request withdrawn.')
         return redirect(back)
     else:
         raise PermissionDenied
     c.save()
-    audit(request.user, action + ' change', c, str(c))
-    messages.success(request, 'PCH for %s: %s' % (c.policy.client.name, c.get_status_display()))
+    audit(request.user, label, c, detail=detail,
+          changes=[('Status', old_status, c.get_status_display()), ('Urgency', old_urgency, c.get_urgency_display())])
+    messages.success(request, 'PCH for %s: %s · %s' % (c.policy.client.name, c.get_status_display(), c.urgency_word))
     return redirect(back)
 
 
@@ -292,13 +356,17 @@ def term_edit(request, pk):
     form = TermEditForm(request.POST or None, instance=t)
     pform = PolicyEditForm(request.POST or None, instance=t.policy, prefix='p') if office else None
     if request.method == 'POST' and form.is_valid() and (pform is None or pform.is_valid()):
+        changes = form_changes(form) + form_changes(pform)        # before saving, while the old values are known
+        old_term_broker = str(t.broker or '')
         form.save()
         if pform:
             pform.save()
             if t.broker_id != t.policy.broker_id and t.status in PolicyTerm.OPEN:
                 t.broker = t.policy.broker
                 t.save(update_fields=['broker'])
-        audit(request.user, 'edited', t, ', '.join(form.changed_data + (pform.changed_data if pform else [])))
+                changes.append(('Broker on this term', old_term_broker, str(t.broker or '')))
+        if changes:
+            audit(request.user, 'Edited policy', t, changes=changes)
         messages.success(request, 'Saved.')
         return redirect('term_detail', t.pk)
     return render(request, 'desk/term_edit.html', dict(t=t, form=form, pform=pform))
@@ -315,9 +383,10 @@ def upload_queue(request):
     mine = request.GET.get('mine') == '1'
 
     def rows(terms, changes, key_t, key_c):
-        out = [dict(kind='term', o=o, since=getattr(o, key_t)) for o in terms] + \
-              [dict(kind='change', o=o, since=getattr(o, key_c)) for o in changes]
-        return sorted(out, key=lambda r: r['since'] or timezone.now())
+        """Red PCH requests first, then yellow, then everything else; oldest first within each."""
+        out = [dict(kind='term', o=o, since=getattr(o, key_t), rank=2) for o in terms] + \
+              [dict(kind='change', o=o, since=getattr(o, key_c), rank=o.urgency_rank) for o in changes]
+        return sorted(out, key=lambda r: (r['rank'], r['since'] or timezone.now()))
 
     waiting = rows(PolicyTerm.objects.filter(status=PolicyTerm.SUBMITTED).select_related(*sel),
                    PolicyChange.objects.filter(status=PolicyChange.SUBMITTED).select_related(*csel),
@@ -329,7 +398,8 @@ def upload_queue(request):
     processing = rows(pt, pc, 'picked_at', 'picked_at')
     done = rows(PolicyTerm.objects.filter(status=PolicyTerm.UPLOADED, uploaded_at__gte=week).select_related(*sel),
                 PolicyChange.objects.filter(status=PolicyChange.DONE, done_at__gte=week).select_related(*csel),
-                'uploaded_at', 'done_at')[::-1]
+                'uploaded_at', 'done_at')
+    done.sort(key=lambda r: r['since'] or timezone.now(), reverse=True)
     return render(request, 'desk/queue.html', dict(waiting=waiting, processing=processing, done=done, mine=mine))
 
 
@@ -380,7 +450,7 @@ def statement_upload(request):
             s = Statement.objects.create(month=c['month'], pdf=c['pdf'], paid_on=c['paid_on'], overrides=c['overrides'],
                                          eo_premium=c['eo_premium'], voip=c['voip'], other_deductions=c['other_deductions'],
                                          transfer_total=c['transfer_total'], parsed=rows, imported_by=request.user)
-            audit(request.user, 'imported statement', s, '%d rows' % len(rows))
+            audit(request.user, 'Imported head office statement', s, detail='%d lines read from %s' % (len(rows), s.pdf.name.rsplit('/', 1)[-1]))
             services.run_matching(s, request.user)
             if c['ar_chargebacks'].strip():
                 _, problems = services.add_ar_chargebacks(s, c['ar_chargebacks'], request.user)
@@ -411,8 +481,10 @@ def statement_figures(request, pk):
     s = get_object_or_404(Statement, pk=pk)
     f = StatementFiguresForm(request.POST, instance=s)
     if f.is_valid():
+        changes = form_changes(f)
         f.save()
-        audit(request.user, 'edited figures', s, ', '.join(f.changed_data))
+        if changes:
+            audit(request.user, 'Edited statement figures', s, changes=changes)
         messages.success(request, 'Saved.')
     else:
         messages.error(request, 'Check the figures: %s' % f.errors.as_text())
@@ -448,7 +520,7 @@ def statement_approve(request, pk):
 def statement_rebuild(request, pk):
     s = get_object_or_404(Statement, pk=pk, status=Statement.APPROVED)
     made = services.build_broker_statements(s)
-    audit(request.user, 'rebuilt broker statements', s, str(len(made)))
+    audit(request.user, 'Rebuilt broker statement PDFs', s, detail='%d statements' % len(made))
     messages.success(request, '%d broker statements rebuilt.' % len(made))
     return redirect('statement_detail', s.pk)
 
@@ -486,7 +558,7 @@ def adjustment_add(request, pk):
             a = f.save(commit=False)
             a.statement, a.created_by = s, request.user
             a.save()
-            audit(request.user, 'added adjustment', s, '%s %s %s' % (a.broker, a.amount, a.description))
+            audit(request.user, 'Added adjustment', s, detail='%s · %s · $%s · %s' % (a.broker, a.get_kind_display(), '{:,.2f}'.format(a.amount), a.description))
             messages.success(request, 'Adjustment added.')
         else:
             messages.error(request, f.errors.as_text())
@@ -500,7 +572,7 @@ def adjustment_delete(request, pk):
     s = a.statement
     if s.is_approved:
         raise PermissionDenied
-    audit(request.user, 'deleted adjustment', s, '%s %s %s' % (a.broker, a.amount, a.description))
+    audit(request.user, 'Deleted adjustment', s, detail='%s · %s · $%s · %s' % (a.broker, a.get_kind_display(), '{:,.2f}'.format(a.amount), a.description))
     a.delete()
     return redirect('statement_detail', s.pk)
 
@@ -628,16 +700,22 @@ def broker_edit(request, pk=None):
                 r.broker, r.created_by = b, request.user
                 r.rate = (rform.cleaned_data['rate_pct'] / 100).quantize(Decimal('0.0001'))
                 prev = b.rates.filter(effective_to__isnull=True, effective_from__lt=r.effective_from).first()
+                before = pct(prev.rate) if prev else ''
                 if prev:
                     prev.effective_to = r.effective_from - dt.timedelta(days=1)
                     prev.save(update_fields=['effective_to'])
                 r.save()
-            audit(request.user, 'rate', b, '%s from %s' % (r.rate, r.effective_from))
+            audit(request.user, 'Set commission rate', b,
+                  detail='From %s · %s%s' % (r.effective_from.strftime('%b %-d, %Y'), r.get_source_display(),
+                                             ' · %s' % r.note if r.note else ''),
+                  changes=[('Rate', before, pct(r.rate))])
             messages.success(request, 'Rate saved.')
             return redirect('broker_edit', b.pk)
     elif request.method == 'POST' and form.is_valid():
+        changes = form_changes(form)
         b = form.save()
-        audit(request.user, 'edited broker', b, ', '.join(form.changed_data))
+        if changes:
+            audit(request.user, 'Edited broker' if pk else 'Added broker', b, changes=changes)
         messages.success(request, 'Saved.')
         return redirect('broker_edit', b.pk)
     return render(request, 'desk/broker_edit.html', dict(
@@ -666,7 +744,8 @@ def people(request):
             b.user, b.email = u, email
             b.save(update_fields=['user', 'email'])
         link = send_invite(u, request.build_absolute_uri('/'))
-        audit(request.user, 'invited', u, c['role'])
+        audit(request.user, 'Invited user', u, detail='%s as %s%s' % (email, dict(form.fields['role'].choices).get(c['role'], c['role']),
+                                                              ' · linked to broker %s' % c['broker'] if c['broker'] else ''))
         messages.success(request, 'Invited %s. If the email doesn\'t arrive, send them this link: %s' % (email, link))
         return redirect('people')
     users = User.objects.prefetch_related('groups').select_related('broker').order_by('username')
@@ -681,11 +760,17 @@ def person_disable(request, pk):
         raise PermissionDenied
     u.is_active = not u.is_active
     u.save(update_fields=['is_active'])
-    audit(request.user, 'enabled login' if u.is_active else 'disabled login', u, u.username)
+    audit(request.user, 'Turned login on' if u.is_active else 'Turned login off', u, changes=[('Can sign in', 'No' if u.is_active else 'Yes', 'Yes' if u.is_active else 'No')])
     return redirect('people')
 
 
 @owner_required
 def audit_log(request):
-    page = Paginator(AuditEvent.objects.select_related('user'), 100).get_page(request.GET.get('page'))
-    return render(request, 'desk/audit.html', dict(page=page))
+    qs = AuditEvent.objects.select_related('user', 'policy')
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(Q(subject__icontains=q) | Q(detail__icontains=q) | Q(action__icontains=q) |
+                       Q(user__username__icontains=q) | Q(user__first_name__icontains=q) |
+                       Q(user__last_name__icontains=q) | Q(policy__policy_number__icontains=q))
+    page = Paginator(qs, 100).get_page(request.GET.get('page'))
+    return render(request, 'desk/audit.html', dict(page=page, q=q, keep=urlencode({'q': q}) if q else ''))

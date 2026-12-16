@@ -3,7 +3,7 @@
 {% block content %}
 <div class="row" style="justify-content:space-between;align-items:flex-start">
 <div><h1>{{ s.label }} payroll</h1>
-<p class="sub">{% if s.is_approved %}<span class="pill pill-ok">Approved</span> {{ s.approved_at|date:"M j, Y" }} by {{ s.approved_by.get_full_name|default:s.approved_by.username }}{% else %}<span class="pill pill-warn">Open</span> imported {{ s.imported_at|date:"M j, Y" }}{% endif %}{% if s.paid_on %} · brokers paid {{ s.paid_on|date:"M j, Y" }}{% endif %} · <a href="{% url 'statement_pdf' s.pk %}">head office PDF</a></p></div>
+<p class="sub">{% if s.is_approved %}<span class="pill pill-ok">Approved</span> {{ s.approved_at|date:"M j, Y" }} by {{ s.approved_by|who }}{% else %}<span class="pill pill-warn">Open</span> imported {{ s.imported_at|date:"M j, Y" }}{% endif %}{% if s.paid_on %} · brokers paid {{ s.paid_on|date:"M j, Y" }}{% endif %} · <a href="{% url 'statement_pdf' s.pk %}">head office PDF</a></p></div>
 <div class="actions">
   <a class="btn ghost" href="{% url 'statement_exceptions' s.pk %}">Exceptions{% if counts.D %} ({{ counts.D }} held){% endif %}</a>
   <a class="btn ghost" href="{% url 'statement_lines' s.pk %}">All lines</a>

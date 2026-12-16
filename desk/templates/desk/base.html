@@ -1,4 +1,4 @@
-{% load static %}<!DOCTYPE html>
+{% load static desk_tags %}<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Policy desk{% endblock %} · All-Risks Orangeville</title>
 <link rel="stylesheet" href="{% static 'desk/app.css' %}"></head>
@@ -22,7 +22,7 @@
     <a href="{% url 'audit_log' %}" class="{% if n == 'audit_log' %}on{% endif %}">Activity</a>
     {% endif %}
   </nav>
-  <div class="who">{{ user.get_full_name|default:user.username }}
+  <div class="who">{{ user|who }}
     <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Sign out</button></form></div>
   {% endwith %}{% endif %}
 </div></header>

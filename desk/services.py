@@ -28,8 +28,9 @@ from django.utils import timezone
 
 from .engine import matching, parser
 from .importers import canon
+from .history import money as _m, pct as _pc
 from .models import (Adjustment, AuditEvent, Broker, BrokerStatement, Client, Policy, PolicyTerm, Statement,
-                     StatementLine, audit, month_start)
+                     StatementLine, audit, audit_event, month_start)
 
 LINE_RATE = {'Auto': Decimal('0.125'), 'Home': Decimal('0.20'), 'Commercial': Decimal('0.15')}
 INACTIVE_AFTER_MONTHS = 3
@@ -158,13 +159,15 @@ def run_matching(stmt, user=None):
     StatementLine.objects.bulk_create(objs, batch_size=500)
     stmt.commissions = dec(sum(s['commission'] for s in lines))
     stmt.save(update_fields=['commissions'])
-    audit(user, 'matched', stmt, summary_text(stmt))
+    audit(user, 'Matched statement lines', stmt, detail=summary_text(stmt))
     return stmt
 
 
 def summary_text(stmt):
+    """e.g. '431 Paid · 4 Reversed · 40 Added · 733 PCH · 8 Held' (names, as on the payroll page)."""
     c = bucket_counts(stmt)
-    return ' / '.join('%s %d' % (k, c.get(k, 0)) for k in ('A', 'A0', 'B', 'C', 'D', 'M') if c.get(k))
+    names = dict(StatementLine.BUCKETS)
+    return ' · '.join('%d %s' % (c[k], names[k]) for k in ('A', 'A0', 'B', 'C', 'D', 'M') if c.get(k))
 
 
 def bucket_counts(stmt):
@@ -178,14 +181,16 @@ def assign_line(line, broker, note, user):
     """Give a held (or wrongly matched) line to a broker by hand, then re-run the month's matching."""
     line.override_broker, line.override_note = broker, note
     line.save(update_fields=['override_broker', 'override_note'])
-    audit(user, 'assigned line', line.statement, '%s %s -> %s %s' % (line.insured, line.policy_number, broker, note))
+    audit(user, 'Gave a held line to a broker', line.statement, detail='%s %s · $%s commission%s' % (
+        line.insured, line.policy_number, '{:,.2f}'.format(line.commission), ' · note: %s' % note if note else ''),
+        changes=[('Broker', '', str(broker))])
     run_matching(line.statement, user)
 
 
 def clear_assignment(line, user):
     line.override_broker, line.override_note = None, ''
     line.save(update_fields=['override_broker', 'override_note'])
-    audit(user, 'cleared assignment', line.statement, '%s %s' % (line.insured, line.policy_number))
+    audit(user, 'Took back a hand-assigned line', line.statement, detail='%s %s' % (line.insured, line.policy_number))
     run_matching(line.statement, user)
 
 
@@ -221,7 +226,7 @@ def add_ar_chargebacks(stmt, text, user):
                                       description='AR charge-back: %s %s (%s)' % (client.title(), pol, how), created_by=user)
         added.append(a)
     if added:
-        audit(user, 'added AR charge-backs', stmt, '; '.join('%s %s' % (a.broker, a.amount) for a in added))
+        audit(user, 'Added AR charge-backs', stmt, detail='; '.join('%s $%s (%s)' % (a.broker, '{:,.2f}'.format(a.amount), a.description) for a in added))
     return added, problems
 
 
@@ -280,23 +285,31 @@ def approve(stmt, user, paid_on=None):
     for l in lines:
         if l.bucket == 'A' and l.term_id:
             by_term[l.term_id].append(l)
+    events = []                    # one history entry per policy touched, written together at the end
     for tid, ls in by_term.items():
         t = ls[0].term
         prem = sum((l.premium for l in ls if l.premium > 0), Decimal('0'))
         pcts = {l.broker_pct for l in ls}
+        before = (t.get_status_display(), t.premium, t.commission_rate)
         t.status, t.paid_statement = PolicyTerm.PAID, stmt
         if prem:
             t.premium = prem
         if len(pcts) == 1:
             t.commission_rate = (list(pcts)[0] / 100).quantize(Decimal('0.0001'))
         t.save()
+        events.append(audit_event(user, 'Paid on head office statement', t,
+                                  detail='%s payroll · broker pay %s' % (stmt.label, _m(sum((l.producer_pay for l in ls), Decimal('0')))),
+                                  changes=[('Status', before[0], t.get_status_display()),
+                                           ('Premium', _m(before[1]), _m(t.premium)),
+                                           ('Commission rate', _pc(before[2]), _pc(t.commission_rate))]))
         ho = ls[0].policy_number
         p = t.policy
         if ho and matching.norm(ho) != matching.norm(p.policy_number):
             old = p.policy_number
             p.policy_number = ho
             p.save(update_fields=['policy_number'])
-            audit(user, 'policy # from head office', p, '%s -> %s' % (old or '(blank)', ho))
+            audit(user, 'Policy # updated from head office', p, detail='As printed on the %s statement' % stmt.label,
+                  changes=[('Policy #', old, ho)])
     # renewals / new terms head office paid that weren't in the system: one new term per policy group
     groups = defaultdict(list)
     for l in lines:
@@ -323,6 +336,10 @@ def approve(stmt, user, paid_on=None):
             notes='Renewal added from the %s head office statement' % stmt.month.strftime('%b %Y'),
             submitted_by=None)
         StatementLine.objects.filter(pk__in=[l.pk for l in ls]).update(created_term=nt)
+        events.append(audit_event(user, 'Added from head office statement', nt,
+                                  detail='Head office paid this %s on the %s statement; it was not in the app · broker %s' % (
+                                      nt.get_kind_display().lower(), stmt.label, broker or '-'),
+                                  changes=[('Status', '', nt.get_status_display()), ('Premium', '', _m(nt.premium))]))
         if broker and policy.broker_id != broker.id:
             policy.broker = broker
             policy.save(update_fields=['broker'])
@@ -330,7 +347,8 @@ def approve(stmt, user, paid_on=None):
     if paid_on:
         stmt.paid_on = paid_on
     stmt.save()
-    audit(user, 'approved payroll', stmt, summary_text(stmt))
+    audit(user, 'Approved payroll', stmt, detail=summary_text(stmt))
+    AuditEvent.objects.bulk_create(events)
     build_broker_statements(stmt)
     return stmt
 
@@ -567,7 +585,7 @@ def merge_brokers(src, dst, user=None):
     dst.save()
     if not dst.rates.exists():
         src.rates.update(broker=dst)
-    audit(user, 'merged broker', dst, '%s merged into %s (%d terms)' % (src.name, dst.name, n))
+    audit(user, 'Merged brokers', dst, detail='%s merged into %s · %d policy terms moved' % (src.name, dst.name, n))
     src.delete()
     return n
 
@@ -588,5 +606,5 @@ def email_statements(stmt, user=None):
         m.attach('%s - %s.pdf' % (safe_name(bs.broker.name), stmt.label), bs.pdf.read(), 'application/pdf')
         m.send(fail_silently=False)
         sent += 1
-    audit(user, 'emailed statements', stmt, '%d sent; no email for: %s' % (sent, ', '.join(skipped) or 'none'))
+    audit(user, 'Emailed broker statements', stmt, detail='%d sent · no email address for: %s' % (sent, ', '.join(skipped) or 'none'))
     return sent, skipped

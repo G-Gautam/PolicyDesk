@@ -5,3 +5,14 @@ staticfiles/
 __pycache__/
 *.pyc
 .git
+# never ship these into the server image
+.venv/
+venv/
+.DS_Store
+# client data you may have exported into this folder (AR sheet, statements)
+*.pdf
+*.csv
+*.xlsx
+*.zip
+*.txt
+!requirements.txt

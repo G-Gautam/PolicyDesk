@@ -309,20 +309,92 @@ class BrokerStatement(models.Model):
 
 
 class AuditEvent(models.Model):
+    """One entry in the history: who did what, to which record, and what changed (before -> after)."""
     at = models.DateTimeField(auto_now_add=True, db_index=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
-    action = models.CharField(max_length=60)
+    action = models.CharField(max_length=80)                 # e.g. "Marked uploaded"
     object_type = models.CharField(max_length=40)
     object_id = models.CharField(max_length=40)
-    detail = models.TextField(blank=True)
+    subject = models.CharField(max_length=200, blank=True)   # what it was about, kept even if the record is deleted
+    policy = models.ForeignKey('Policy', null=True, blank=True, on_delete=models.SET_NULL, related_name='events',
+                               help_text='The policy this is about, so the policy page can show its whole history')
+    changes = models.JSONField(default=list, blank=True)     # [[field, before, after], ...]
+    detail = models.TextField(blank=True)                    # anything else worth knowing (request text, a note)
 
     class Meta:
-        ordering = ['-at']
+        ordering = ['-at', '-id']
+
+    # Entries written before the history was made specific used short codes; show them readably.
+    LEGACY = {'submitted': 'Added for upload', 'withdrew': 'Withdrew upload request', 'pickup': 'Picked up for upload',
+              'release': 'Put back in the queue', 'uploaded': 'Marked uploaded', 'number': 'Corrected policy #',
+              'lost': 'Marked lost', 'cancelled': 'Marked cancelled', 'reopen': 'Reopened', 'edited': 'Edited policy',
+              'requested change': 'Requested a change (PCH)', 'pickup change': 'Picked up PCH',
+              'release change': 'Put PCH back in the queue', 'done change': 'Finished PCH',
+              'withdrew change': 'Withdrew PCH', 'rate': 'Set commission rate', 'edited broker': 'Edited broker',
+              'invited': 'Invited user', 'edited figures': 'Edited statement figures'}
+
+    @property
+    def label(self):
+        return self.LEGACY.get(self.action, self.action[:1].upper() + self.action[1:])
+
+    @property
+    def link(self):
+        """(url name, pk) for the record's page, when it still exists."""
+        if self.object_type == 'PolicyTerm' and PolicyTerm.objects.filter(pk=self.object_id).exists():
+            return ('term_detail', self.object_id)
+        if self.policy_id:
+            t = self.policy.latest_term()
+            return ('term_detail', t.pk) if t else (None, None)
+        if self.object_type == 'Statement' and Statement.objects.filter(pk=self.object_id).exists():
+            return ('statement_detail', self.object_id)
+        if self.object_type == 'Broker' and Broker.objects.filter(pk=self.object_id).exists():
+            return ('broker_edit', self.object_id)
+        return (None, None)
 
 
-def audit(user, action, obj, detail=''):
-    AuditEvent.objects.create(user=user if user and user.is_authenticated else None, action=action,
-                              object_type=obj.__class__.__name__, object_id=str(obj.pk), detail=detail)
+def subject_of(obj):
+    """A short human name for a record, for the history."""
+    name = obj.__class__.__name__
+    if name == 'PolicyTerm':
+        p = obj.policy
+        return '%s · %s %s · %s term' % (p.client.name, p.line, p.policy_number or '(no policy # yet)',
+                                         obj.term_start.strftime('%b %Y') if obj.term_start else '')
+    if name == 'PolicyChange':
+        p = obj.policy
+        return '%s · %s %s · PCH' % (p.client.name, p.line, p.policy_number or '(no policy #)')
+    if name == 'Policy':
+        return '%s · %s %s' % (obj.client.name, obj.line, obj.policy_number or '(no policy #)')
+    if name == 'Statement':
+        return '%s statement' % obj
+    if name == 'User':
+        return obj.get_full_name() or obj.username
+    return str(obj)[:200]
+
+
+def policy_of(obj):
+    name = obj.__class__.__name__
+    if name == 'Policy':
+        return obj
+    if name in ('PolicyTerm', 'PolicyChange'):
+        return obj.policy
+    return None
+
+
+def audit_event(user, action, obj, detail='', changes=None, policy=None):
+    """An unsaved history entry. `changes` is a list of (field, before, after); rows that didn't change are dropped."""
+    rows = [[str(f), '' if a is None else str(a), '' if b is None else str(b)] for f, a, b in (changes or [])
+            if str(a if a is not None else '') != str(b if b is not None else '')]
+    return AuditEvent(
+        user=user if user and getattr(user, 'is_authenticated', False) else None, action=action[:80],
+        object_type=obj.__class__.__name__, object_id=str(obj.pk), subject=subject_of(obj)[:200],
+        policy=policy if policy is not None else policy_of(obj), changes=rows, detail=detail)
+
+
+def audit(user, action, obj, detail='', changes=None, policy=None):
+    """Record what happened, with who did it, what it was about and what changed."""
+    e = audit_event(user, action, obj, detail, changes, policy)
+    e.save()
+    return e
 
 
 class StoredFile(models.Model):
@@ -339,12 +411,16 @@ class PolicyChange(models.Model):
     pick it up and mark it done."""
     SUBMITTED, PROCESSING, DONE = 'submitted', 'processing', 'done'
     STATUSES = [(SUBMITTED, 'Waiting'), (PROCESSING, 'Processing'), (DONE, 'Done')]
+    GREEN, YELLOW, RED = 'green', 'yellow', 'red'
+    URGENCIES = [(GREEN, 'Green · routine'), (YELLOW, 'Yellow · soon'), (RED, 'Red · urgent')]
+    URGENCY_RANK = {RED: 0, YELLOW: 1, GREEN: 2}      # the queue lists red first, then yellow, then the rest
 
     policy = models.ForeignKey(Policy, on_delete=models.CASCADE, related_name='changes')
     term = models.ForeignKey(PolicyTerm, null=True, blank=True, on_delete=models.SET_NULL, related_name='changes',
                              help_text='The term the broker was looking at')
     broker = models.ForeignKey(Broker, null=True, blank=True, on_delete=models.PROTECT, related_name='changes')
     request = models.TextField(help_text='What needs to change')
+    urgency = models.CharField(max_length=6, choices=URGENCIES, default=GREEN, db_index=True)
     status = models.CharField(max_length=10, choices=STATUSES, default=SUBMITTED, db_index=True)
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                      related_name='+')
@@ -362,3 +438,11 @@ class PolicyChange(models.Model):
 
     def __str__(self):
         return 'PCH %s: %s' % (self.policy, self.request[:40])
+
+    @property
+    def urgency_rank(self):
+        return self.URGENCY_RANK.get(self.urgency, 2)
+
+    @property
+    def urgency_word(self):
+        return self.get_urgency_display().split(' · ')[-1].capitalize()

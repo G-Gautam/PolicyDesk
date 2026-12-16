@@ -41,6 +41,11 @@ def change_pill(change):
 
 
 @register.simple_tag
+def urgency_pill(change):
+    return format_html('<span class="urg urg-{}" title="Urgency"><i></i>{}</span>', change.urgency, change.urgency_word)
+
+
+@register.simple_tag
 def pch_tag():
     return format_html('<span class="pill st-pch">PCH</span>')
 
@@ -83,6 +88,14 @@ def old(when):
     """True when something has waited more than a day."""
     from django.utils import timezone
     return bool(when) and (timezone.now() - when).total_seconds() > 86400
+
+
+@register.filter
+def who(user, empty='—'):
+    """A person's name for display, or `empty` when nobody is recorded (e.g. work done before the app tracked it)."""
+    if not user:
+        return empty
+    return user.get_full_name() or user.username
 
 
 @register.filter
