@@ -1,0 +1,13 @@
+{% extends 'desk/base.html' %}
+{% block title %}Change role{% endblock %}
+{% block content %}
+<p class="small"><a href="{% url 'people' %}">← People</a></p>
+<h1>{{ person.get_full_name|default:person.username }}</h1>
+<p class="sub">Now: <b>{{ current }}</b>{% if person.broker %} · linked to broker {{ person.broker }}{% endif %}</p>
+<div class="row">
+<form method="post" class="card form grow" style="max-width:520px">{% csrf_token %}
+{% include 'desk/_form.html' with form=form %}
+<button class="btn">Save role</button> <a href="{% url 'people' %}" class="btn ghost">Cancel</a></form>
+</div>
+{% if events %}<h2>History for this person</h2>{% include 'desk/_history.html' with events=events %}{% endif %}
+{% endblock %}

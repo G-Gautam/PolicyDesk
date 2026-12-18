@@ -1,12 +1,12 @@
 {% extends 'desk/base.html' %}
 {% block title %}People{% endblock %}
 {% block content %}
-<h1>People</h1><p class="sub">Logins for owners, office staff and brokers. Each person gets an email with a link to set their password.</p>
+<h1>People</h1>
 <div class="row">
 <div class="grow"><div class="tablecard"><table><thead><tr><th>Email</th><th>Role</th><th>Broker</th><th>Last sign-in</th><th></th></tr></thead><tbody>
-{% for u in users %}<tr><td>{{ u.username }}</td><td>{% for g in u.groups.all %}{{ g.name }}{% if not forloop.last %}, {% endif %}{% empty %}{% if u.is_superuser %}Administrator{% else %}Broker{% endif %}{% endfor %}</td>
+{% for u in users %}<tr><td>{{ u.username }}{% if u.get_full_name %}<div class="muted small">{{ u.get_full_name }}</div>{% endif %}</td><td>{{ u.role_name }}{% if not u.is_active %} <span class="pill pill-muted">disabled</span>{% endif %}</td>
 <td>{{ u.broker|default:"" }}</td><td>{{ u.last_login|date:"M j, Y"|default:"never" }}</td>
-<td>{% if u != user %}<form method="post" action="{% url 'person_disable' u.pk %}" class="inline">{% csrf_token %}<button class="btn small {% if u.is_active %}danger{% else %}ghost{% endif %}">{% if u.is_active %}Disable{% else %}Enable{% endif %}</button></form>{% endif %}</td></tr>{% endfor %}
+<td class="nowrap">{% if u != user and not u.is_superuser %}<a class="btn small ghost" href="{% url 'person_role' u.pk %}">Change role</a> {% endif %}{% if u != user %}<form method="post" action="{% url 'person_disable' u.pk %}" class="inline">{% csrf_token %}<button class="btn small {% if u.is_active %}danger{% else %}ghost{% endif %}">{% if u.is_active %}Disable{% else %}Enable{% endif %}</button></form>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div></div>
 <form method="post" class="card form" style="width:340px">{% csrf_token %}<h3 style="margin-top:0">Invite someone</h3>{% include 'desk/_form.html' with form=form %}<button class="btn">Send invite</button></form>
 </div>

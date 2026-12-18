@@ -17,6 +17,7 @@ def env_bool(name, default=False):
 SECRET_KEY = env('SECRET_KEY', 'dev-only-not-secret')
 DEBUG = env_bool('DEBUG', False)
 ALLOWED_HOSTS = [h.strip() for h in env('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()]
+DEFAULT_ACCOUNT_REP_EMAIL = env('DEFAULT_ACCOUNT_REP_EMAIL', '')   # else the active user named Deepa Gupta
 CSRF_TRUSTED_ORIGINS = [o.strip() for o in env('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
 if not DEBUG and SECRET_KEY == 'dev-only-not-secret':
     raise RuntimeError('Set SECRET_KEY (and DEBUG=0) for any real deployment')
@@ -103,7 +104,8 @@ EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_TLS = env_bool('EMAIL_USE_TLS', True)
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'payroll@example.com')
 
-SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = not DEBUG
+# HTTPS-only cookies; set SECURE_COOKIES=0 only for plain http://localhost use
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = env_bool('SECURE_COOKIES', not DEBUG)
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', not DEBUG)
 SESSION_COOKIE_AGE = 60 * 60 * 12

@@ -34,19 +34,10 @@ class TermAdmin(admin.ModelAdmin):
 
 @admin.register(models.Statement)
 class StatementAdmin(admin.ModelAdmin):
-    list_display = ('month', 'status', 'commissions', 'transfer_total', 'approved_at')
-    exclude = ('parsed',)
+    list_display = ('month', 'status', 'paid_on', 'approved_at', 'source_name')
 
 
-@admin.register(models.StatementLine)
-class LineAdmin(admin.ModelAdmin):
-    list_display = ('statement', 'insured', 'policy_number', 'txn', 'bucket', 'broker', 'commission', 'producer_pay')
-    list_filter = ('statement', 'bucket')
-    search_fields = ('insured', 'policy_number', 'invoice')
-    raw_id_fields = ('term', 'created_term')
-
-
-admin.site.register([models.Insurer, models.Client, models.Adjustment, models.BrokerStatement])
+admin.site.register([models.Insurer, models.Client, models.BrokerStatement])
 
 
 @admin.register(models.AuditEvent)

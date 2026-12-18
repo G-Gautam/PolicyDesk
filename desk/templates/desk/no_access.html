@@ -1,0 +1,9 @@
+{% extends 'desk/base.html' %}
+{% block title %}Can't open this {{ what }}{% endblock %}
+{% block content %}
+<h1>You can't open this {{ what }}</h1>
+<div class="card" style="max-width:620px">
+<p style="margin-top:0">{% if what == 'client' %}None of this client's policies are yours.{% else %}This policy belongs to another broker.{% endif %}</p>
+<p style="margin-bottom:0"><a href="{% url 'home' %}">Back to home</a></p>
+</div>
+{% endblock %}

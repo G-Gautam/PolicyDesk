@@ -1,0 +1,12 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}{{ client.name }}{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between;align-items:flex-start">
+<div><p class="crumb">Client</p><h1>{{ client.name }}</h1>
+<div>{% cust client big=True %}</div>
+<p class="sub">{{ rows|length }} polic{{ rows|length|pluralize:"y,ies" }}{% if not sees_all %} of yours{% endif %}</p></div>
+{% if can_add_policy %}<div class="actions"><a class="btn" href="{% url 'intake_new' %}?client={{ client.pk }}">Add a policy for {{ client.name }}</a></div>{% endif %}
+</div>
+{% include 'desk/_legend.html' %}
+{% include 'desk/_terms_table.html' with rows=rows show_broker=1 hide_client=1 %}
+{% endblock %}

@@ -2,8 +2,14 @@ import datetime as dt
 from decimal import Decimal
 
 from django import forms
+from django.contrib.auth import get_user_model
 
-from .models import Adjustment, Broker, Insurer, Policy, PolicyChange, PolicyTerm, Rate, Statement
+from .models import Broker, Insurer, Policy, PolicyChange, PolicyTerm, Rate, display_name
+
+
+class PersonField(forms.ModelChoiceField):
+    def label_from_instance(self, obj):
+        return display_name(obj)
 
 
 class DateInput(forms.DateInput):
@@ -24,6 +30,7 @@ class IntakeForm(forms.Form):
     broker = forms.ModelChoiceField(queryset=Broker.objects.filter(active=True).exclude(role=Broker.HOUSE))
     client_name = forms.CharField(max_length=200, label='Client name', help_text='As it should appear on the policy')
     customer_number = forms.CharField(max_length=30, required=False, label='Customer #')
+    field_order = ['broker', 'customer_number', 'client_name']
     line = forms.ChoiceField(choices=Policy.LINES[:3], label='Line')
     insurer = forms.ModelChoiceField(queryset=Insurer.objects.all(), required=False)
     new_insurer = forms.CharField(max_length=80, required=False, label='Or a new insurer')
@@ -49,12 +56,15 @@ class IntakeForm(forms.Form):
 
 
 class TermEditForm(forms.ModelForm):
+    account_rep = PersonField(queryset=get_user_model().objects.filter(is_active=True).order_by('first_name', 'username'),
+                              required=False, label='Account rep')
+
     class Meta:
         model = PolicyTerm
-        fields = ['kind', 'term_start', 'premium', 'intake_month', 'notes']
+        fields = ['kind', 'term_start', 'premium', 'intake_month', 'account_rep', 'notes']
         widgets = {'term_start': DateInput, 'intake_month': forms.DateInput(attrs={'type': 'month'}, format='%Y-%m'),
                    'notes': forms.Textarea(attrs={'rows': 3})}
-        labels = {'intake_month': 'Payroll month'}
+        labels = {'intake_month': 'Payroll month', 'term_start': 'Start date', 'kind': 'Type'}
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
@@ -65,6 +75,7 @@ class PolicyEditForm(forms.ModelForm):
     class Meta:
         model = Policy
         fields = ['policy_number', 'line', 'insurer', 'broker']
+        labels = {'broker': 'Account exec'}
 
 
 class PolicyNumberForm(forms.Form):
@@ -72,8 +83,7 @@ class PolicyNumberForm(forms.Form):
 
 
 class ChangeRequestForm(forms.Form):
-    request = forms.CharField(widget=forms.Textarea(attrs={'rows': 3, 'placeholder': 'What needs to change? e.g. add a driver, '
-                              'new address, cancel effective Jan 5...'}), label='Change needed', max_length=4000)
+    request = forms.CharField(widget=forms.Textarea(attrs={'rows': 3}), label='Change needed', max_length=4000)
     urgency = forms.ChoiceField(choices=PolicyChange.URGENCIES, initial=PolicyChange.GREEN, widget=forms.RadioSelect,
                                 label='How urgent?')
 
@@ -82,62 +92,31 @@ class UrgencyForm(forms.Form):
     urgency = forms.ChoiceField(choices=PolicyChange.URGENCIES)
 
 
-class StatementUploadForm(forms.Form):
-    month = MonthField(label='Statement month', help_text='The month on the head office statement')
-    pdf = forms.FileField(label='Head office statement (PrdRpt PDF)')
-    paid_on = forms.DateField(widget=DateInput, required=False, label='Brokers paid on')
-    overrides = forms.DecimalField(max_digits=12, decimal_places=2, initial=0, label='Overrides')
-    eo_premium = forms.DecimalField(max_digits=12, decimal_places=2, initial=0, label='E&O premium')
-    voip = forms.DecimalField(max_digits=12, decimal_places=2, initial=0, label='VOIP expense')
-    other_deductions = forms.DecimalField(max_digits=12, decimal_places=2, initial=0, label='Other deductions')
-    transfer_total = forms.DecimalField(max_digits=12, decimal_places=2, label='Total transfer',
-                                        help_text='From page 1 of the Commission Summary')
-    ar_chargebacks = forms.CharField(
-        widget=forms.Textarea(attrs={'rows': 4, 'placeholder': 'ACME LTD. | AB123456 | 250.00 | Kevin Parmar'}),
-        required=False, label='AR charge-backs',
-        help_text='One per line: client | policy # | balance | head office account executive')
-
-    def clean_month(self):
-        m = self.cleaned_data['month']
-        if Statement.objects.filter(month=m).exists():
-            raise forms.ValidationError('%s is already imported.' % m.strftime('%B %Y'))
-        return m
-
-    def clean_pdf(self):
-        f = self.cleaned_data['pdf']
-        if not f.name.lower().endswith('.pdf'):
-            raise forms.ValidationError('Upload the PDF.')
-        return f
-
-
-class StatementFiguresForm(forms.ModelForm):
-    class Meta:
-        model = Statement
-        fields = ['paid_on', 'overrides', 'eo_premium', 'voip', 'other_deductions', 'transfer_total']
-        widgets = {'paid_on': DateInput}
-
-
-class AssignForm(forms.Form):
-    broker = forms.ModelChoiceField(queryset=Broker.objects.all())
-    note = forms.CharField(max_length=200, required=False)
-
-
-class AdjustmentForm(forms.ModelForm):
-    class Meta:
-        model = Adjustment
-        fields = ['broker', 'kind', 'amount', 'description']
-
-
-class ChargebackForm(forms.Form):
-    text = forms.CharField(widget=forms.Textarea(attrs={'rows': 3}), label='AR charge-backs',
-                           help_text='One per line: client | policy # | balance | head office account executive')
+class PayrollUploadForm(forms.Form):
+    file = forms.FileField(label='Payroll upload ZIP',
+                           help_text='The "payroll upload <month>.zip" file the payroll tool made.')
 
 
 class BrokerForm(forms.ModelForm):
     class Meta:
         model = Broker
-        fields = ['name', 'role', 'email', 'ho_producer_name', 'aliases', 'active', 'left_on']
+        fields = ['name', 'role', 'parent', 'email', 'ho_producer_name', 'aliases', 'active', 'left_on']
         widgets = {'aliases': forms.Textarea(attrs={'rows': 3}), 'left_on': DateInput}
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        qs = Broker.objects.exclude(role=Broker.HOUSE).filter(parent__isnull=True)
+        if self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        self.fields['parent'].queryset = qs
+        if self.instance.pk and self.instance.children.exists():
+            self.fields['parent'].disabled = True
+
+    def clean_parent(self):
+        p = self.cleaned_data.get('parent')
+        if p and self.instance.pk and self.instance.children.exists():
+            raise forms.ValidationError('This broker is a parent broker.')
+        return p
 
 
 class RateForm(forms.ModelForm):
@@ -150,9 +129,25 @@ class RateForm(forms.ModelForm):
         widgets = {'effective_from': DateInput}
 
 
+class RoleForm(forms.Form):
+    full_name = forms.CharField(max_length=150, required=False, label='Name')
+    role = forms.ChoiceField(choices=[('broker', 'Broker'), ('staff', 'Office staff'), ('accounting', 'Accounting'), ('owner', 'Owner')])
+    broker = forms.ModelChoiceField(queryset=Broker.objects.exclude(role=Broker.HOUSE), required=False,
+                                    label='Linked broker',
+                                    help_text='Which broker this person is. Required for a broker; optional for owners and '
+                                              'staff who also sell (it gives them "My statements").')
+
+    def clean(self):
+        c = super().clean()
+        if c.get('role') == 'broker' and not c.get('broker'):
+            self.add_error('broker', 'Pick the broker this login belongs to.')
+        return c
+
+
 class InviteForm(forms.Form):
     email = forms.EmailField()
-    role = forms.ChoiceField(choices=[('broker', 'Broker'), ('staff', 'Office staff'), ('owner', 'Owner')])
+    full_name = forms.CharField(max_length=150, required=False, label='Name')
+    role = forms.ChoiceField(choices=[('broker', 'Broker'), ('staff', 'Office staff'), ('accounting', 'Accounting'), ('owner', 'Owner')])
     broker = forms.ModelChoiceField(queryset=Broker.objects.exclude(role=Broker.HOUSE), required=False,
                                     help_text='For a broker login: which broker they are')
 

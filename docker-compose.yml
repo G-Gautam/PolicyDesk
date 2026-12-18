@@ -16,7 +16,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://desk:${POSTGRES_PASSWORD:-change-me}@db:5432/desk
-    ports: ["8000:8000"]
+    ports: ["8000:8000"]   # reachable from your Wi-Fi; change back to "127.0.0.1:8000:8000" for this computer only
     depends_on:
       db: {condition: service_healthy}
 volumes:

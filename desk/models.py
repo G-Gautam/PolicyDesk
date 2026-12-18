@@ -1,7 +1,7 @@
 """Data model for the Orangeville policy desk.
 
 One place for every policy from the moment a broker asks for it to be uploaded until head office pays it:
-Broker -> Policy -> PolicyTerm (one per year/term) <- StatementLine (head office's statement) -> BrokerStatement."""
+Broker -> Policy -> PolicyTerm (one per year/term) -> Statement (a payroll month uploaded by accounting) -> BrokerStatement."""
 import datetime as dt
 from decimal import Decimal
 
@@ -26,6 +26,8 @@ class Broker(models.Model):
     email = models.EmailField(blank=True)
     user = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                 related_name='broker')
+    parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='children',
+                               verbose_name='Parent broker')
     active = models.BooleanField(default=True, help_text='Inactive brokers are not paid; their lines go to the house')
     left_on = models.DateField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -48,6 +50,43 @@ class Broker(models.Model):
         r = self.rates.filter(effective_from__lte=on).filter(
             models.Q(effective_to__isnull=True) | models.Q(effective_to__gte=on)).order_by('-effective_from').first()
         return r.rate if r else None
+
+
+def display_name(user):
+    """A person's name for the app: their own name if set, else their broker's name, else the start of their email."""
+    if user is None:
+        return ''
+    full = (user.get_full_name() or '').strip()
+    if full:
+        return full
+    b = getattr(user, 'broker', None)
+    if b is not None:
+        return b.name
+    base = (user.email or user.username or '').split('@')[0]
+    return base.replace('.', ' ').replace('_', ' ').title()
+
+
+def default_rep():
+    """The account rep when the writing broker has no parent broker: Deepa Gupta (or DEFAULT_ACCOUNT_REP_EMAIL)."""
+    from django.contrib.auth import get_user_model
+    users = get_user_model().objects.filter(is_active=True)
+    email = getattr(settings, 'DEFAULT_ACCOUNT_REP_EMAIL', '')
+    if email:
+        u = users.filter(email__iexact=email).first()
+        if u:
+            return u
+    return users.filter(first_name__iexact='Deepa', last_name__iexact='Gupta').order_by('id').first()
+
+
+def exec_and_rep(broker):
+    """Who goes on a policy written by `broker`: (account exec, account rep).
+    With a parent broker: the parent is the account exec and the broker is the account rep.
+    Without one: the broker is the account exec and the default rep (Deepa Gupta) is the account rep."""
+    if broker is None:
+        return None, None
+    if broker.parent_id:
+        return broker.parent, broker.user
+    return broker, default_rep()
 
 
 class Rate(models.Model):
@@ -92,6 +131,8 @@ class Client(models.Model):
 
 
 class Policy(models.Model):
+    """The main record: one insurance policy for one client. Each year it renews it gets another PolicyTerm (shown in
+    the app as the policy's years / renewal history)."""
     AUTO, HOME, COMMERCIAL, OTHER = 'Auto', 'Home', 'Commercial', 'Other'
     LINES = [(AUTO, 'Auto'), (HOME, 'Home'), (COMMERCIAL, 'Commercial'), (OTHER, 'Other')]
 
@@ -112,19 +153,32 @@ class Policy(models.Model):
     def latest_term(self):
         return self.terms.order_by('-term_start', '-id').first()
 
+    @property
+    def title(self):
+        """How the policy is named on screen: its policy # once it has one."""
+        return self.policy_number or 'New %s policy' % self.line.lower()
+
 
 class PolicyTerm(models.Model):
-    """One policy year. The thing that gets uploaded, renewed and paid."""
+    """One year of a policy: the thing that gets uploaded, followed up, renewed and paid. Users never see the word
+    "term"; the app shows these as the policy's years."""
     NBS, RWL, REW = 'NBS', 'RWL', 'REW'
     KINDS = [(NBS, 'New business'), (RWL, 'Renewal'), (REW, 'Rewrite')]   # imported history can hold other codes
 
-    # Waiting to upload -> (office picks it up) Processing upload -> (policy # entered) Uploaded -> Paid
-    EXPECTED, SUBMITTED, PROCESSING, UPLOADED, PAID, LOST, CANCELLED = (
-        'expected', 'submitted', 'processing', 'uploaded', 'paid', 'lost', 'cancelled')
+    # Waiting to upload -> (office picks it up) Processing upload -> (office enters the policy #) Pending follow-up
+    # -> (broker has checked the documents in SIG and sent them to the client) Pending payment -> (on a payroll month)
+    # Settled.
+    # 'uploaded' and 'paid' are the values stored before follow-up existed; they are kept so the payroll tool's files
+    # stay the same. They now read Pending payment and Settled.
+    EXPECTED, SUBMITTED, PROCESSING, FOLLOW_UP, PENDING_PAYMENT, SETTLED, LOST, CANCELLED = (
+        'expected', 'submitted', 'processing', 'followup', 'uploaded', 'paid', 'lost', 'cancelled')
+    UPLOADED, PAID = PENDING_PAYMENT, SETTLED                # older names, same values
     STATUSES = [(EXPECTED, 'Renewal expected'), (SUBMITTED, 'Waiting to upload'), (PROCESSING, 'Processing upload'),
-                (UPLOADED, 'Uploaded'), (PAID, 'Paid'), (LOST, 'Lost'), (CANCELLED, 'Cancelled')]
-    OPEN = (EXPECTED, SUBMITTED, PROCESSING, UPLOADED)       # pending payment
-    IN_QUEUE = (SUBMITTED, PROCESSING)                       # the office still has work to do
+                (FOLLOW_UP, 'Pending follow-up'), (PENDING_PAYMENT, 'Pending payment'), (SETTLED, 'Settled'),
+                (LOST, 'Lost'), (CANCELLED, 'Cancelled')]
+    OPEN = (EXPECTED, SUBMITTED, PROCESSING, FOLLOW_UP, PENDING_PAYMENT)     # not settled yet
+    IN_QUEUE = (SUBMITTED, PROCESSING)                                      # the office still has work to do
+    UPLOADED_STAGES = (FOLLOW_UP, PENDING_PAYMENT, SETTLED)                  # head office has it
 
     APP, IMPORT, STATEMENT = 'app', 'import', 'statement'
 
@@ -142,6 +196,8 @@ class PolicyTerm(models.Model):
     intake_month = models.DateField(help_text='The month this term belongs to for payroll (first day of month)')
     renewal_of = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='renewals')
     notes = models.TextField(blank=True)
+    account_rep = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name='+', verbose_name='Account rep')
 
     submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                      related_name='+')
@@ -152,6 +208,9 @@ class PolicyTerm(models.Model):
     picked_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                   related_name='+', help_text='The office person processing the upload')
     picked_at = models.DateTimeField(null=True, blank=True)
+    followed_up_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                       related_name='+', help_text='Who marked the follow-up complete')
+    followed_up_at = models.DateTimeField(null=True, blank=True)
     paid_statement = models.ForeignKey('Statement', null=True, blank=True, on_delete=models.SET_NULL,
                                        related_name='paid_terms')
     source = models.CharField(max_length=10, default=APP)
@@ -167,6 +226,33 @@ class PolicyTerm(models.Model):
     def is_open(self):
         return self.status in self.OPEN
 
+    @property
+    def is_uploaded(self):
+        return self.status in self.UPLOADED_STAGES
+
+    @property
+    def period(self):
+        """'Dec 28, 2026 to Dec 28, 2027'."""
+        return '%s to %s' % (self.term_start.strftime('%b %-d, %Y'), self.term_end.strftime('%b %-d, %Y'))
+
+    @property
+    def rep_name(self):
+        return display_name(self.account_rep) if self.account_rep_id else ''
+
+    @property
+    def paid_to(self):
+        """Who the commission goes to: the account rep when they write under this account exec (a child broker),
+        otherwise the account exec."""
+        rep_broker = getattr(self.account_rep, 'broker', None) if self.account_rep_id else None
+        if rep_broker is not None and self.broker_id and rep_broker.parent_id == self.broker_id:
+            return rep_broker
+        return self.broker
+
+    @property
+    def years(self):
+        """'2026–27', a short name for this year of the policy."""
+        return '%d–%s' % (self.term_start.year, str(self.term_end.year)[-2:])
+
     def save(self, *args, **kwargs):
         if not self.term_end and self.term_start:
             try:
@@ -180,24 +266,20 @@ class PolicyTerm(models.Model):
 
 
 class Statement(models.Model):
+    """One month of payroll, uploaded by accounting from the separate payroll tool. Policies paid that month point
+    here, brokers' statements hang off it, and `totals` keeps the month's figures for the owners."""
     IMPORTED, APPROVED = 'imported', 'approved'
     month = models.DateField(unique=True, help_text='First day of the statement month')
-    pdf = models.FileField(upload_to='statements/')
     paid_on = models.DateField(null=True, blank=True, help_text='The date brokers are paid')
-    commissions = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    overrides = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    eo_premium = models.DecimalField('E&O premium', max_digits=12, decimal_places=2, default=0)
-    voip = models.DecimalField('VOIP expense', max_digits=12, decimal_places=2, default=0)
-    other_deductions = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    transfer_total = models.DecimalField(max_digits=12, decimal_places=2, default=0,
-                                         help_text="Total transfer on the Commission Summary")
-    status = models.CharField(max_length=10, default=IMPORTED)
+    status = models.CharField(max_length=10, default=APPROVED)
+    totals = models.JSONField(default=dict, blank=True,
+                              help_text='Commission, broker pay, branch keeps, held, transfer and line counts')
+    source_name = models.CharField(max_length=200, blank=True, help_text='The uploaded file')
     imported_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+')
     imported_at = models.DateTimeField(auto_now_add=True)
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
-                                    related_name='+')
+                                    related_name='+', help_text='Who uploaded the latest version')
     approved_at = models.DateTimeField(null=True, blank=True)
-    parsed = models.JSONField(default=list, help_text='Every parsed row, House Account and Memo sections')
 
     class Meta:
         ordering = ['-month']
@@ -213,87 +295,10 @@ class Statement(models.Model):
     def is_approved(self):
         return self.status == self.APPROVED
 
-
-class StatementLine(models.Model):
-    # The codes are internal (they match the payroll skills); everything the person sees uses the names.
-    PAID, REVERSED, ADDED, PCH, HELD, ASSIGNED = 'A', 'A0', 'B', 'C', 'D', 'M'
-    BUCKETS = [('A', 'Paid'), ('A0', 'Reversed'), ('B', 'Added'), ('C', 'PCH'), ('D', 'Held'), ('M', 'Assigned')]
-    BUCKET_HELP = {
-        'A': 'Head office paid a policy we had uploaded. It is ticked Paid, like the Paid box on the AR sheet.',
-        'A0': 'Charged and then reversed on the same statement. Nets to zero, nothing to pay.',
-        'B': "Head office paid a renewal or new policy that wasn't entered yet. The app adds it as Paid, "
-             "like a new row on the AR sheet, and the policy's usual broker is paid.",
-        'C': 'A policy change, cancellation or other adjustment (head office codes such as PCH or CAN). '
-             "These go to the PCH tab on the AR sheet. It is charged to the policy's broker.",
-        'D': 'No broker found for this policy. Nobody is paid until you give it to someone.',
-        'M': 'A held line you gave to a broker by hand.'}
-    statement = models.ForeignKey(Statement, on_delete=models.CASCADE, related_name='lines')
-    sid = models.PositiveIntegerField(help_text='Order on the statement')
-    insured = models.CharField(max_length=200)
-    policy_number = models.CharField(max_length=40)
-    bill = models.CharField(max_length=4)
-    invoice = models.CharField(max_length=12)
-    eff = models.DateField()
-    lob = models.CharField(max_length=10)
-    txn = models.CharField(max_length=4)
-    broker_pct = models.DecimalField(max_digits=6, decimal_places=2)
-    premium = models.DecimalField(max_digits=12, decimal_places=2)
-    commission = models.DecimalField(max_digits=12, decimal_places=2, help_text="Branch's 75% share")
-    ho_producer = models.CharField(max_length=120, blank=True)
-
-    bucket = models.CharField(max_length=2, choices=BUCKETS, blank=True)
-    match_how = models.CharField(max_length=80, blank=True)
-    term = models.ForeignKey(PolicyTerm, null=True, blank=True, on_delete=models.SET_NULL, related_name='lines')
-    broker = models.ForeignKey(Broker, null=True, blank=True, on_delete=models.SET_NULL, related_name='lines')
-    sheet_broker = models.ForeignKey(Broker, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
-                                     help_text='Owner in our records before the inactive-broker rule')
-    split = models.DecimalField(max_digits=6, decimal_places=4, null=True, blank=True)
-    split_source = models.CharField(max_length=80, blank=True)
-    producer_pay = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    house_keep = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    flags = models.TextField(blank=True)
-    override_broker = models.ForeignKey(Broker, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
-                                        help_text='Set by hand on the exceptions page; survives re-matching')
-    override_note = models.CharField(max_length=200, blank=True)
-    created_term = models.ForeignKey(PolicyTerm, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
-
-    class Meta:
-        ordering = ['sid']
-        unique_together = [('statement', 'sid')]
-
-    def __str__(self):
-        return '%s %s %s' % (self.insured, self.txn, self.policy_number)
-
-    @property
-    def total_commission(self):
-        return (self.commission / Decimal('0.75')).quantize(Decimal('0.01'))
-
-    @property
-    def held(self):
-        return self.bucket == 'D'
-
-    @property
-    def bucket_help(self):
-        return self.BUCKET_HELP.get(self.bucket, '')
-
-    @property
-    def flag_list(self):
-        return [f for f in self.flags.split('\n') if f]
-
-
-class Adjustment(models.Model):
-    AR_CHARGEBACK, PAYMENT, OTHER = 'ar', 'payment', 'other'
-    KINDS = [(AR_CHARGEBACK, 'AR charge-back'), (PAYMENT, 'Payment already made'), (OTHER, 'Other')]
-    statement = models.ForeignKey(Statement, on_delete=models.CASCADE, related_name='adjustments')
-    broker = models.ForeignKey(Broker, on_delete=models.PROTECT, related_name='adjustments')
-    kind = models.CharField(max_length=10, choices=KINDS, default=AR_CHARGEBACK)
-    amount = models.DecimalField(max_digits=12, decimal_places=2, help_text='Negative reduces pay')
-    description = models.CharField(max_length=200, help_text='e.g. the client and policy for an AR charge-back')
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    def __str__(self):
-        return '%s %s %s' % (self.broker, self.get_kind_display(), self.amount)
+    def total(self, key):
+        """A figure from `totals` as a Decimal (None if the upload didn't include it)."""
+        v = (self.totals or {}).get(key)
+        return Decimal(str(v)) if v not in (None, '') else None
 
 
 class BrokerStatement(models.Model):
@@ -330,7 +335,7 @@ class AuditEvent(models.Model):
               'lost': 'Marked lost', 'cancelled': 'Marked cancelled', 'reopen': 'Reopened', 'edited': 'Edited policy',
               'requested change': 'Requested a change (PCH)', 'pickup change': 'Picked up PCH',
               'release change': 'Put PCH back in the queue', 'done change': 'Finished PCH',
-              'withdrew change': 'Withdrew PCH', 'rate': 'Set commission rate', 'edited broker': 'Edited broker',
+              'withdrew change': 'Withdrew PCH', 'Added next term for upload': 'Added renewal for upload', 'rate': 'Set commission rate', 'edited broker': 'Edited broker',
               'invited': 'Invited user', 'edited figures': 'Edited statement figures'}
 
     @property
@@ -343,10 +348,9 @@ class AuditEvent(models.Model):
         if self.object_type == 'PolicyTerm' and PolicyTerm.objects.filter(pk=self.object_id).exists():
             return ('term_detail', self.object_id)
         if self.policy_id:
-            t = self.policy.latest_term()
-            return ('term_detail', t.pk) if t else (None, None)
+            return ('policy_detail', self.policy_id)
         if self.object_type == 'Statement' and Statement.objects.filter(pk=self.object_id).exists():
-            return ('statement_detail', self.object_id)
+            return ('payroll_month', self.object_id)
         if self.object_type == 'Broker' and Broker.objects.filter(pk=self.object_id).exists():
             return ('broker_edit', self.object_id)
         return (None, None)
@@ -357,8 +361,8 @@ def subject_of(obj):
     name = obj.__class__.__name__
     if name == 'PolicyTerm':
         p = obj.policy
-        return '%s · %s %s · %s term' % (p.client.name, p.line, p.policy_number or '(no policy # yet)',
-                                         obj.term_start.strftime('%b %Y') if obj.term_start else '')
+        return '%s · %s %s · %s' % (p.client.name, p.line, p.policy_number or '(no policy # yet)',
+                                    obj.years if obj.term_start and obj.term_end else '')
     if name == 'PolicyChange':
         p = obj.policy
         return '%s · %s %s · PCH' % (p.client.name, p.line, p.policy_number or '(no policy #)')
@@ -407,10 +411,15 @@ class StoredFile(models.Model):
 
 
 class PolicyChange(models.Model):
-    """A PCH: a broker (or staff) asks the office to change a policy. It sits in the upload queue until staff
-    pick it up and mark it done."""
-    SUBMITTED, PROCESSING, DONE = 'submitted', 'processing', 'done'
-    STATUSES = [(SUBMITTED, 'Waiting'), (PROCESSING, 'Processing'), (DONE, 'Done')]
+    """A PCH: a broker (or staff) asks the office to change a policy. Waiting -> Processing (the office has it) ->
+    Pending follow-up (the office has done it; the broker checks the documents in SIG and sends them to the client) ->
+    Pending payment -> Settled (head office paid the change on a payroll month, or it had no premium change)."""
+    SUBMITTED, PROCESSING, FOLLOW_UP, PENDING_PAYMENT, SETTLED = 'submitted', 'processing', 'followup', 'payment', 'settled'
+    STATUSES = [(SUBMITTED, 'Waiting'), (PROCESSING, 'Processing'), (FOLLOW_UP, 'Pending follow-up'),
+                (PENDING_PAYMENT, 'Pending payment'), (SETTLED, 'Settled')]
+    WITH_OFFICE = (SUBMITTED, PROCESSING)
+    OFFICE_DONE = (FOLLOW_UP, PENDING_PAYMENT, SETTLED)
+    OPEN = (SUBMITTED, PROCESSING, FOLLOW_UP, PENDING_PAYMENT)
     GREEN, YELLOW, RED = 'green', 'yellow', 'red'
     URGENCIES = [(GREEN, 'Green · routine'), (YELLOW, 'Yellow · soon'), (RED, 'Red · urgent')]
     URGENCY_RANK = {RED: 0, YELLOW: 1, GREEN: 2}      # the queue lists red first, then yellow, then the rest
@@ -432,6 +441,13 @@ class PolicyChange(models.Model):
                                 related_name='+')
     done_at = models.DateTimeField(null=True, blank=True)
     outcome = models.TextField(blank=True, help_text='Optional note from the office when it is done')
+    followed_up_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                       related_name='+')
+    followed_up_at = models.DateTimeField(null=True, blank=True)
+    settled_at = models.DateTimeField(null=True, blank=True)
+    settled_statement = models.ForeignKey('Statement', null=True, blank=True, on_delete=models.SET_NULL,
+                                          related_name='settled_changes', help_text='The payroll month that paid it')
+    no_premium_change = models.BooleanField(default=False, help_text='Settled at follow-up: nothing for head office to pay')
 
     class Meta:
         ordering = ['-requested_at']

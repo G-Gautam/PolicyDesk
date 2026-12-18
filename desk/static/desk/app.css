@@ -25,6 +25,7 @@ h1{font-size:22px;margin:0 0 4px} h2{font-size:17px;margin:26px 0 10px} h3{font-
 .row + .row{margin-top:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px}
 .card + .card{margin-top:14px}
+.row > .card + .card{margin-top:0}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:8px}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;display:block;color:var(--ink)}
 a.tile:hover{border-color:var(--accent);text-decoration:none}
@@ -72,18 +73,19 @@ dl.kv{display:grid;grid-template-columns:160px 1fr;gap:6px 14px;margin:0} dl.kv 
 .timeline{list-style:none;padding:0;margin:0}.timeline li{padding:4px 0 4px 18px;position:relative;font-size:14px}
 .timeline li:before{content:"";position:absolute;left:3px;top:11px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 .login{max-width:380px;margin:70px auto}
-td.nowrap{white-space:nowrap}
+td.nowrap,th.nowrap{white-space:nowrap}
 .qa{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.qa form{display:flex;gap:6px;margin:0;align-items:center}.qa input{padding:4px 7px;font-size:13px;width:110px}
 
 /* ---- status colours (the AR sheet's: green = paid, white = not paid yet; its red and yellow for work to do) ---- */
 :root{--c-paid:#b7e1cd;--c-wait:#f4c7c3;--c-proc:#fce8b2;--c-up:#d3e3fd;--c-pch:#d9d2e9;--c-exp:#e6e8eb;--c-added:#cfe8f3;
-  --r-paid:#e4f3ec;--r-wait:#fbe9e7;--r-proc:#fef4d9;--r-pch:#eeeaf6;--r-added:#e5f2f8}
+  --c-fol:#f9cb9c;
+  --r-paid:#e4f3ec;--r-wait:#fbe9e7;--r-proc:#fef4d9;--r-pch:#eeeaf6;--r-added:#e5f2f8;--r-fol:#fdeedf}
 .st-paid{background:var(--c-paid);color:#0b4a2b} .st-wait{background:var(--c-wait);color:#7a1b12}
 .st-proc{background:var(--c-proc);color:#6b4600} .st-up{background:var(--c-up);color:#17407a}
 .st-pch{background:var(--c-pch);color:#3d2a73} .st-exp{background:var(--c-exp);color:#4b5563}
-.st-added{background:var(--c-added);color:#0d4a63} .st-lost{background:#d5d8dc;color:#4b5563;text-decoration:line-through}
+.st-added{background:var(--c-added);color:#0d4a63} .st-fol{background:var(--c-fol);color:#7a3500} .st-lost{background:#d5d8dc;color:#4b5563;text-decoration:line-through}
 tr.row-paid td{background:var(--r-paid)} tr.row-wait td{background:var(--r-wait)} tr.row-proc td{background:var(--r-proc)}
-tr.row-pch td{background:var(--r-pch)} tr.row-added td{background:var(--r-added)}
+tr.row-pch td{background:var(--r-pch)} tr.row-added td{background:var(--r-added)} tr.row-fol td{background:var(--r-fol)}
 tr.row-lost td{color:var(--muted)} tr.row-exp td{color:#374151}
 tr.row-up td{background:#fff}
 .legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:12.5px;color:var(--muted);margin:0 0 12px}
@@ -121,3 +123,88 @@ tr.urgent td:first-child{box-shadow:inset 4px 0 0 #d93025}
 .hist .chg{margin:1px 0}
 .hist .was{text-decoration:line-through;color:var(--muted)}
 .hist .hdetail{white-space:pre-wrap;color:#374151;margin-top:2px;max-width:560px}
+
+@media (max-width:1400px){header.top .brand small{display:none} header.top .wrap{gap:14px} nav.main a{padding:8px 8px}}
+/* ---- phones and small tablets ---- */
+.menubtn{display:none}
+@media (max-width:760px){
+  :root{font-size:16px}
+  header.top .wrap{height:auto;flex-wrap:wrap;gap:6px 10px;padding:10px 14px}
+  header.top .brand small{display:none}
+  .menubtn{display:inline-block;margin-left:auto;background:none;border:1px solid rgba(255,255,255,.45);color:#fff;
+    border-radius:6px;padding:7px 12px;font-size:15px;cursor:pointer}
+  nav.main,.who{display:none;flex:0 0 100%;width:100%}
+  nav.main{order:3} .who{order:4}
+  body.navopen nav.main{display:flex;flex-direction:column;gap:0;overflow:visible}
+  body.navopen .who{display:flex;justify-content:space-between;padding:10px 4px 4px;border-top:1px solid rgba(255,255,255,.2)}
+  nav.main a{padding:12px 8px;font-size:16px}
+  .who button{padding:7px 12px;font-size:14px}
+  .wrap{padding:0 12px}
+  main.wrap{padding-top:16px}
+  h1{font-size:20px} h2{font-size:16px;margin-top:22px}
+  .tiles{grid-template-columns:1fr 1fr;gap:8px}
+  .tile{padding:12px}
+  .tile .n{font-size:22px}
+  .card{padding:14px}
+  .row>*{flex:1 1 100%;min-width:0}
+  dl.kv{grid-template-columns:1fr;gap:0} dl.kv dt{margin-top:8px;font-size:13px} 
+  input,select,textarea{font-size:16px}           /* stops iPhone zooming into fields */
+  .btn{padding:10px 16px} .btn.small{padding:8px 12px;font-size:14px}
+  .filters label{flex:1 1 140px} .filters input,.filters select{width:100%}
+  .messages li{word-break:break-word}
+  .legend{font-size:12px}
+  /* tables become one card per row, each value labelled with its column */
+  .tablecard{background:none;border:none;overflow:visible}
+  table.stack,table.stack tbody,table.stack tfoot,table.stack tr,table.stack td{display:block;width:100%}
+  table.stack{background:none}
+  table.stack thead{display:none}
+  table.stack tr{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:10px;padding:8px 12px}
+  table.stack td{position:relative;border:none;padding:5px 0 5px 38%;min-height:28px;background:none!important;white-space:normal;text-align:left}
+  table.stack td::before{content:attr(data-label);position:absolute;left:0;top:7px;width:35%;color:var(--muted);font-size:11.5px;
+    text-transform:uppercase;letter-spacing:.3px;line-height:1.3}
+  table.stack td[data-label=""]{padding-left:0}
+  table.stack td[data-label=""]::before{display:none}
+  table.stack td.empty{padding:14px 0;text-align:center}
+  table.stack tfoot tr{border-top:2px solid var(--ink)}
+  table.stack tr.row-paid{background:var(--r-paid)} table.stack tr.row-wait{background:var(--r-wait)}
+  table.stack tr.row-proc{background:var(--r-proc)} table.stack tr.row-pch{background:var(--r-pch)}
+  table.stack tr.row-added{background:var(--r-added)} table.stack tr.row-fol{background:var(--r-fol)}
+  table.stack tr.urgent{border-left:5px solid #d93025} table.stack tr.mine{border-left:5px solid var(--accent)}
+  table.stack tr.urgent td:first-child,table.stack tr.mine td:first-child{box-shadow:none}
+  .qa,.qa form{width:100%} .qa form{flex-wrap:wrap} .qa input,.qa input:not([type]){width:100%;max-width:none}
+  .pchtext,.hist .hdetail{max-width:none}
+  .urgpick .uo span{padding:9px 14px}
+}
+
+/* ---- policy page: where it is in the flow, follow-up box, links ---- */
+.crumb{margin:0 0 2px;font-size:14px;color:var(--muted)}
+a.pol{font-weight:600}
+.note{background:var(--accent-2);border-color:#cfe5e7;margin-bottom:14px}
+.stages{display:flex;list-style:none;padding:0;margin:0 0 16px;gap:4px;flex-wrap:wrap}
+.stages li{flex:1;min-width:120px;padding:8px 10px 6px;border-top:5px solid var(--line);font-size:13px;color:var(--muted)}
+.stages li.done{border-top-color:#8fb9bd;color:var(--ink)}
+.stages li.done span::before{content:"✓ ";color:var(--ok)}
+.stages li.now{border-top-color:var(--accent);color:var(--ink);font-weight:600}
+.followbox{background:var(--r-fol);border:1px solid var(--c-fol);border-radius:8px;padding:10px 12px;margin-top:12px}
+tr.current td{box-shadow:inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}
+.followups td .pchtext{display:inline}
+button.btn{margin:0;font-family:inherit;line-height:inherit}
+@media (max-width:760px){
+  .stages{gap:2px;margin-top:14px}
+  .stages li{min-width:0;flex:1 1 0;font-size:11px;padding:6px 3px 4px;line-height:1.25}
+  .stages li.done span::before{content:""}
+}
+
+/* ---- upload queue: two queues on one page ---- */
+.jump{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 6px;font-size:14px}
+.jump a{white-space:nowrap}
+section.queue{margin-top:10px}
+section.queue h2{margin-top:26px;padding-top:12px;border-top:2px solid var(--line)}
+section.queue h3{font-size:15px;margin:16px 0 8px}
+
+/* Customer #: the client's id in SIG, so it stands out wherever a client is shown */
+.cust{display:inline-block;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.3px;color:var(--accent);background:var(--accent-2);border:1px solid #c5e1e3;border-radius:5px;padding:1px 7px;white-space:nowrap;font-size:14px}
+.cust.big{font-size:18px;padding:3px 10px;margin:2px 0 6px}
+.cust.none{font-weight:400;color:var(--muted);background:none;border:1px dashed var(--line);font-size:12px}
+.rep{font-size:12.5px;color:var(--ink);margin-top:3px}
+.rep b{font-weight:600}

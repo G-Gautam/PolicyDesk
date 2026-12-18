@@ -1,8 +1,8 @@
 {% extends 'desk/base.html' %}
 {% block title %}Add policy{% endblock %}
 {% block content %}
-<h1>{% if renew_of %}Next term for {{ renew_of.policy.client.name }}{% else %}Add a policy to upload{% endif %}</h1>
-<p class="sub">It goes to the office's upload queue. Once head office pays it, it is marked paid automatically.</p>
+<h1>{% if renew_of %}Renewal of policy {{ renew_of.policy.title }}{% else %}Add a policy to upload{% endif %}</h1>
+{% if renew_of %}<p class="sub">{{ renew_of.policy.client.name }} · next year after {{ renew_of.years }}</p>{% endif %}
 <form method="post" class="card form" style="max-width:760px">{% csrf_token %}
 <div class="grid2">{% include 'desk/_form.html' with form=form %}</div>
 <div class="actions"><button class="btn">Add to upload queue</button><a href="{% url 'policy_list' %}">Cancel</a></div>

@@ -25,9 +25,20 @@ def pct(x):
 
 # Colours follow the AR sheet: a Paid row is green (#b7e1cd), unpaid is white; red and yellow are the same sheet's
 # conditional-format colours. See app.css.
-STATUS_TONE = {'submitted': 'wait', 'processing': 'proc', 'uploaded': 'up', 'expected': 'exp', 'paid': 'paid',
-               'lost': 'lost', 'cancelled': 'lost', 'approved': 'paid', 'imported': 'proc', 'done': 'paid'}
+# Pending follow-up is orange; pending payment is blue; settled is the sheet's paid green. A PCH uses the same colours.
+STATUS_TONE = {'submitted': 'wait', 'processing': 'proc', 'followup': 'fol', 'uploaded': 'up', 'payment': 'up',
+               'expected': 'exp', 'paid': 'paid', 'settled': 'paid', 'lost': 'lost', 'cancelled': 'lost',
+               'approved': 'paid', 'imported': 'proc', 'done': 'paid'}
 BUCKET_TONE = {'A': 'paid', 'A0': 'exp', 'B': 'added', 'C': 'pch', 'D': 'wait', 'M': 'proc'}
+
+
+@register.simple_tag
+def cust(client, big=False):
+    """The client's customer # as a badge: it's what staff and brokers look up in SIG."""
+    n = getattr(client, 'customer_number', '') or ''
+    if not n:
+        return format_html('<span class="cust none">{}</span>', 'no customer #')
+    return format_html('<span class="cust{}">#{}</span>', ' big' if big else '', n)
 
 
 @register.simple_tag
@@ -50,12 +61,18 @@ def pch_tag():
     return format_html('<span class="pill st-pch">PCH</span>')
 
 
-@register.simple_tag
-def bucket_pill(code, label=''):
-    from desk.models import StatementLine
-    name = dict(StatementLine.BUCKETS).get(code, label or '-')
-    return format_html('<span class="pill st-{}" title="{}">{}</span>', BUCKET_TONE.get(code, 'exp'),
-                       StatementLine.BUCKET_HELP.get(code, ''), name)
+@register.filter
+def tot(statement, key):
+    """A figure from an uploaded payroll month's totals: {{ s|tot:'commission'|money }}."""
+    return statement.total(key)
+
+
+@register.filter
+def lines_text(statement):
+    """'431 Paid · 40 Added · 733 PCH · 8 Held' from the uploaded totals."""
+    c = (statement.totals or {}).get('lines') or {}
+    order = ['Paid', 'Reversed', 'Added', 'PCH', 'Held', 'Assigned']
+    return ' · '.join('%s %s' % (c[k], k) for k in order if c.get(k))
 
 
 @register.filter
@@ -91,11 +108,19 @@ def old(when):
 
 
 @register.filter
+def older(when, days):
+    """True when something has waited more than `days` days: {% if t.uploaded_at|older:2 %}."""
+    from django.utils import timezone
+    return bool(when) and (timezone.now() - when).total_seconds() > 86400 * int(days)
+
+
+@register.filter
 def who(user, empty='—'):
     """A person's name for display, or `empty` when nobody is recorded (e.g. work done before the app tracked it)."""
     if not user:
         return empty
-    return user.get_full_name() or user.username
+    from ..models import display_name
+    return display_name(user) or user.username
 
 
 @register.filter

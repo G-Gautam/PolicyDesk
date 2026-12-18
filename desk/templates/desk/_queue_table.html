@@ -1,13 +1,15 @@
 {% load desk_tags %}<div class="tablecard"><table>
-<thead><tr><th>Type</th><th>Client</th><th>Line</th><th>Policy #</th><th>Broker</th><th>{% if stage == 'waiting' %}Waiting{% elif stage == 'processing' %}Processing for{% else %}Finished{% endif %}</th>{% if stage != 'waiting' %}<th>Picked up by</th>{% endif %}<th>Details</th>{% if stage != 'done' %}<th></th>{% endif %}</tr></thead>
+<thead><tr><th>{% if pch %}Urgency{% else %}Type{% endif %}</th><th class="nowrap">Customer #</th><th>Policy</th><th>Client</th><th>Line</th><th>Account exec</th><th>Account rep</th><th>{% if stage == 'waiting' %}Waiting{% elif stage == 'processing' %}Processing for{% elif pch %}Done{% else %}Uploaded{% endif %}</th>{% if stage != 'waiting' %}<th>Picked up by</th>{% endif %}<th>{% if pch %}Change needed{% else %}Details{% endif %}</th>{% if stage != 'done' %}<th></th>{% endif %}</tr></thead>
 <tbody>{% for r in rows %}{% with o=r.o %}
 <tr class="{{ o.status|row_status }}{% if o.picked_by_id == request.user.id and stage == 'processing' %} mine{% endif %}{% if r.kind == 'change' and o.urgency == 'red' and stage != 'done' %} urgent{% endif %}">
-<td class="nowrap">{% if r.kind == 'change' %}{% pch_tag %}<div style="margin-top:5px">{% urgency_pill o %}</div>{% else %}{{ o.kind }}{% endif %}</td>
-<td>{% if r.kind == 'term' %}<a href="{% url 'term_detail' o.pk %}">{{ o.policy.client.name }}</a>{% elif o.term_id %}<a href="{% url 'term_detail' o.term_id %}">{{ o.policy.client.name }}</a>{% else %}{{ o.policy.client.name }}{% endif %}{% if o.policy.client.customer_number %} <span class="muted small">#{{ o.policy.client.customer_number }}</span>{% endif %}</td>
+<td class="nowrap">{% if r.kind == 'change' %}{% urgency_pill o %}{% else %}{{ o.kind }}{% endif %}</td>
+<td class="nowrap">{% cust o.policy.client %}</td>
+<td class="nowrap"><a class="pol" href="{% url 'policy_detail' o.policy_id %}">{% if o.policy.policy_number %}{{ o.policy.policy_number }}{% else %}New policy{% endif %}</a></td>
+<td><a href="{% url 'client_detail' o.policy.client_id %}">{{ o.policy.client.name }}</a></td>
 <td>{{ o.policy.line }}{% if o.policy.insurer %} <span class="muted small">{{ o.policy.insurer }}</span>{% endif %}</td>
-<td>{{ o.policy.policy_number|default:"—" }}</td><td>{{ o.broker|default:"—" }}</td>
-<td class="nowrap {% if stage == 'waiting' and r.since|old %}late{% endif %}">{% if stage == 'done' %}{{ r.since|date:"M j" }}{% else %}{{ r.since|ago }}{% endif %}</td>
+<td>{{ o.broker|default:"—" }}</td><td>{% if r.kind == 'change' %}{{ o.term.rep_name|default:"—" }}{% else %}{{ o.rep_name|default:"—" }}{% endif %}</td>
+<td class="nowrap {% if stage == 'waiting' and r.since|old %}late{% endif %}">{% if stage == 'done' %}{{ r.since|date:"M j" }}<div style="margin-top:4px">{% if r.kind == 'change' %}{% change_pill o %}{% else %}{% status_pill o %}{% endif %}</div>{% else %}{{ r.since|ago }}{% endif %}</td>
 {% if stage != 'waiting' %}<td>{{ o.picked_by|who:"—" }}{% if o.picked_by_id == request.user.id %} <span class="muted small">(you)</span>{% endif %}</td>{% endif %}
 <td class="small">{% if r.kind == 'change' %}<div class="pchtext">{{ o.request }}</div>{% if o.outcome %}<div class="muted">Done: {{ o.outcome }}</div>{% endif %}{% else %}{{ o.term_start|date:"M j, Y" }} · {{ o.premium|money }}{% if o.notes %}<div class="muted">{{ o.notes }}</div>{% endif %}{% endif %}</td>
 {% if stage != 'done' %}<td>{% include 'desk/_queue_actions.html' with r=r %}</td>{% endif %}
-</tr>{% endwith %}{% empty %}<tr><td colspan="9" class="empty">Nothing here.</td></tr>{% endfor %}</tbody></table></div>
+</tr>{% endwith %}{% empty %}<tr><td colspan="11" class="empty">Nothing here.</td></tr>{% endfor %}</tbody></table></div>

@@ -8,12 +8,6 @@ from desk.models import Broker, Client, Insurer, Policy, PolicyTerm, Rate
 from desk.roles import OWNERS, STAFF
 
 
-def line(exec_='House Account, Orangeville', insured='Doe, Jane', policy='P1000', invoice='900001', eff='11/05/2026',
-         lob='OAUTO', txn='NBS', pct=12.5, emp=0.0, premium=1000.0, commission=93.75):
-    return dict(exec=exec_, insured=insured, policy=policy, bill='DBI', invoice=invoice, eff=eff, lob=lob, txn=txn,
-                broker_pct=pct, emp_rate=emp, premium=premium, commission=commission)
-
-
 def world():
     """Owner Olivia (75%), broker Bob (50% rate card), broker Hana (head office knows her: 52%), an inactive broker,
     the house account, and a few policies."""
@@ -47,25 +41,39 @@ def world():
     return dict(house=house, olivia=olivia, bob=bob, hana=hana, gone=gone, terms=t)
 
 
-def statement_rows():
-    """November head office statement: House Account lines plus a memo section for Hana."""
-    return [
-        line(insured='Doe, Jane', policy='P1000', invoice='900001', eff='11/05/2026', commission=93.75),          # A Bob
-        line(insured='Smith, Sam', policy='P2000', invoice='900002', eff='10/20/2026', lob='HOME', pct=20,
-             premium=500, commission=75.00),                                                                     # A Bob (Oct)
-        line(insured='Acme Ltd', policy='C3000', invoice='900003', eff='11/02/2026', lob='CGL', pct=15,
-             premium=2000, commission=225.00),                                                                   # A Olivia
-        line(insured='Park, Lee', policy='P4000', invoice='900004', eff='11/09/2026', commission=93.75),          # A Hana
-        line(exec_='Hana Ho', insured='Park, Lee', policy='P4000', invoice='900004', eff='11/09/2026', emp=52.0,
-             commission=65.00),                                                                                   # memo
-        line(insured='Rao, Ravi', policy='P5000', invoice='900005', eff='11/12/2026', txn='RWL', premium=1100,
-             commission=103.13),                                                                                 # B Bob renewal
-        line(insured='Doe, Jane', policy='P1000', invoice='900006', eff='11/15/2026', txn='PCH', premium=-200,
-             commission=-18.75),                                                                                 # C change (paid term)
-        line(insured='Nobody, Known', policy='Z9999', invoice='900007', eff='11/20/2026', commission=50.00),     # D held
-        line(insured='Client, Old', policy='P6000', invoice='900008', eff='11/01/2026', txn='PCH', premium=100,
-             commission=9.38),                                                                                   # C -> inactive -> house
-    ]
+def payroll_zip(w, month='2026-11', paid=None, added=None, statements=None, totals=None, extra_pdfs=None, changes=None):
+    """A payroll upload ZIP like the payroll tool makes, for the made-up world: Bob's, Olivia's and Hana's November
+    policies paid, and last year's Ravi Rao policy renewed."""
+    import io, json, zipfile
+    t = w['terms']
+    if paid is None:
+        paid = [dict(term_id=t['bob_nov'].id, premium='1000.00', commission_rate='0.1250', broker_pay='62.50'),
+                dict(term_id=t['bob_oct'].id, premium='500.00', commission_rate='0.2000', broker_pay='50.00',
+                     policy_number_from_head_office='P2000-01'),
+                dict(term_id=t['olivia_nov'].id, premium='2000.00', commission_rate='0.1500', broker_pay='225.00'),
+                dict(term_id=t['hana_nov'].id, premium='1000.00', commission_rate='0.1250', broker_pay='65.00')]
+    if added is None:
+        prior = t['bob_last_year']
+        added = [dict(prior_term_id=prior.id, same_policy=True, client='Ravi Rao', line='Auto', policy_number='P5000',
+                      broker='Bob Broker', kind='RWL', term_start='2026-11-12', premium='1100.00', commission_rate='0.1250')]
+    if statements is None:
+        statements = [dict(broker='Bob Broker', file='Bob Broker - November 2026.pdf', total='181.25'),
+                      dict(broker='Olivia Owner', file='Olivia Owner - November 2026.pdf', total='225.00'),
+                      dict(broker='Hana Ho', file='Hana Ho - November 2026.pdf', total='65.00')]
+    res = dict(format='policy-desk-payroll', version=1, month=month, paid_on='2026-12-14',
+               totals=totals or dict(commission='1012.50', broker_pay='471.25', house_keep='541.25', held='0.00',
+                                     ar_chargebacks='0.00', transfer='1012.50', lines={'Paid': 5, 'Added': 1}),
+               paid=paid, added=added, statements=statements)
+    if changes is not None:
+        res['changes'] = changes
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        z.writestr('results.json', json.dumps(res))
+        for st in statements:
+            z.writestr('statements/' + st['file'], b'%PDF-1.4 sample ' + st['broker'].encode())
+        for name, body in (extra_pdfs or {}).items():
+            z.writestr('statements/' + name, body)
+    return buf.getvalue()
 
 
 def user(email, group=None, broker=None):

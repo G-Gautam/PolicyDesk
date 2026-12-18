@@ -13,8 +13,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from desk import importers as I
-from desk.engine.matching import ptype
-from desk.models import Broker, Client, Insurer, Policy, PolicyTerm, Rate, AuditEvent
+from desk.models import Broker, Client, Insurer, Policy, PolicyTerm, Rate, AuditEvent, default_rep
 
 
 def pdate(s):
@@ -105,6 +104,7 @@ class Command(BaseCommand):
         policies = {}
         terms = []
         latest_owner = {}
+        drep = default_rep()
         for r in rows:
             name = ' '.join(x for x in (r['name1'], r['name2']) if x).strip() or '(no name)'
             cust = r['cust'].strip()
@@ -118,11 +118,14 @@ class Command(BaseCommand):
                 ins = insurers.get(ins_name.lower())
                 if ins is None:
                     ins = insurers[ins_name.lower()] = Insurer.objects.get_or_create(name=ins_name[:80])[0]
-            line = ptype(r) or Policy.OTHER
+            line = I.ptype(r) or Policy.OTHER
             pk = I.norm(r['pol'])
             key = (pk, line) if len(pk) >= 4 else ('#' + name.lower(), line, ins_name.lower(), r['pol'].strip())
             rep = I.canon(r['rep'])
             b = brokers.get(rep) if rep else None
+            account_rep = drep
+            if b is not None and b.parent_id:                 # a child broker: the parent is the account exec
+                b, account_rep = b.parent, b.user
             pol = policies.get(key)
             if pol is None:
                 pol = policies[key] = Policy(client=client, insurer=ins, line=line, policy_number=r['pol'].strip()[:40],
@@ -135,7 +138,7 @@ class Command(BaseCommand):
             if r['paid_on']:
                 note = (note + '\n' if note else '') + 'Paid on: ' + r['paid_on']
             terms.append((key, dict(
-                broker=b, kind=r['status'][:20], term_start=start or dt.date(y, m, 1),
+                broker=b, account_rep=account_rep, kind=r['status'][:20], term_start=start or dt.date(y, m, 1),
                 status=PolicyTerm.PAID if r['paid'] else (PolicyTerm.UPLOADED if r['pol'].strip() else PolicyTerm.SUBMITTED),
                 premium=Decimal(str(round(r['premium'], 2))) if r['premium'] is not None else None,
                 commission_rate=Decimal(str(round(r['rate'], 4))) if r['rate'] is not None and abs(r['rate']) < 10 else None,

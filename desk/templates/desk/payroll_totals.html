@@ -1,0 +1,8 @@
+{% extends 'desk/base.html' %}
+{% block title %}Payroll totals{% endblock %}
+{% block content %}
+<h1>Payroll totals</h1>
+
+{% include 'desk/_payroll_totals_table.html' with months=months %}
+
+{% endblock %}

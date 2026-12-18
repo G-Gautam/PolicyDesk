@@ -1,0 +1,30 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}{{ s.label }} payroll{% endblock %}
+{% block content %}
+<p class="small"><a href="{% url 'payroll' %}">← Payroll</a></p>
+<h1>{{ s.label }} payroll</h1>
+<p class="sub">Uploaded {{ s.approved_at|date:"M j, Y g:i a" }} by {{ s.approved_by|who }}{% if s.source_name %} · {{ s.source_name }}{% endif %}{% if s.paid_on %} · brokers paid {{ s.paid_on|date:"M j, Y" }}{% endif %}</p>
+<div class="row">
+<div class="card grow"><dl class="kv">
+  <dt>Lines</dt><dd>{{ s|lines_text|default:"—" }}</dd>
+  <dt>Commission</dt><dd>{{ s|tot:'commission'|money }}</dd>
+  <dt>Broker pay</dt><dd>{{ s|tot:'broker_pay'|money }}</dd>
+  <dt>Branch keeps</dt><dd>{{ s|tot:'house_keep'|money }}</dd>
+  <dt>Held, no broker</dt><dd>{{ s|tot:'held'|money }}</dd>
+  <dt>Head office transfer</dt><dd>{{ s|tot:'transfer'|money }}</dd>
+</dl></div>
+<div class="card grow"><dl class="kv">
+  <dt>Policies marked paid</dt><dd>{{ paid }}</dd>
+  <dt>Renewals added</dt><dd>{{ added }}</dd>
+  <dt>Broker statements</dt><dd>{{ statements|length }}</dd>
+</dl>
+<p style="margin:12px 0 0"><a class="btn" href="{% url 'statements_zip' s.pk %}">Download all statements (ZIP)</a>
+<form method="post" action="{% url 'payroll_email' s.pk %}" class="inline" onsubmit="return confirm('Email every broker their {{ s.label }} statement?')">{% csrf_token %}<button class="btn ghost">Email to brokers</button></form></p>
+</div>
+</div>
+<h2>Broker statements</h2>
+<div class="tablecard"><table><thead><tr><th>Broker</th><th class="num">Total</th><th>Email</th><th></th></tr></thead><tbody>
+{% for bs in statements %}<tr><td>{{ bs.broker }}</td><td class="num {% if bs.total|neg %}negv{% endif %}">{{ bs.total|money }}</td><td class="small">{{ bs.broker.email|default:"—" }}</td><td>{% if bs.pdf %}<a href="{% url 'broker_statement_pdf' bs.pk %}">Open PDF</a>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="4" class="empty">No statements in this upload.</td></tr>{% endfor %}</tbody></table></div>
+{% if events %}<h2>Uploads</h2>{% include 'desk/_history.html' with events=events %}{% endif %}
+{% endblock %}

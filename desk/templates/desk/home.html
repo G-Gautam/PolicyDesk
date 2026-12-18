@@ -1,49 +1,87 @@
 {% extends 'desk/base.html' %}{% load desk_tags %}
 {% block content %}
-<h1>Hello{% if user.first_name %}, {{ user.first_name }}{% endif %}</h1>
-<p class="sub">{% now "l, F j, Y" %}</p>
-
-{% if is_office %}
-<div class="tiles">
-  <a class="tile {% if to_upload %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ to_upload }}</div><div class="l">new policies waiting to be picked up</div></a>
-  <a class="tile" href="{% url 'upload_queue' %}#processing"><div class="n">{{ processing }}</div><div class="l">processing upload</div></a>
-  <a class="tile {% if pch_waiting %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ pch_waiting }}</div><div class="l">PCH changes waiting{% if pch_processing %} ({{ pch_processing }} in progress){% endif %}{% if pch_red %}<div><span class="urg urg-red"><i></i>{{ pch_red }} urgent</span></div>{% endif %}</div></a>
-  <a class="tile" href="{% url 'renewals' %}"><div class="n">{{ renewals_due_next }}</div><div class="l">renewals due next month without a renewal yet</div></a>
-  <a class="tile" href="{% url 'policy_list' %}?status=open"><div class="n">{{ open_count }}</div><div class="l">open policies not yet paid</div></a>
+<div class="row" style="justify-content:space-between;align-items:flex-start">
+<div><h1>Hello{% if hello_name %}, {{ hello_name }}{% endif %}</h1>
+<p class="sub">{% now "l, F j, Y" %}</p></div>
+{% if me and not is_owner %}<a class="btn" href="{% url 'intake_new' %}">Add a policy to upload</a>{% endif %}
 </div>
-{% if latest %}
-<h2>Payroll: {{ latest.label }}</h2>
-<div class="card"><div class="row">
-  <div class="grow"><dl class="kv">
-    <dt>Status</dt><dd>{% if latest.is_approved %}<span class="pill pill-ok">Approved</span>{% else %}<span class="pill pill-warn">Waiting for approval</span>{% endif %}</dd>
-    <dt>Commission</dt><dd>{{ latest_recon.commission|money }}</dd>
-    <dt>Broker pay</dt><dd>{{ latest_recon.broker_pay|money }}</dd>
-    <dt>Kept by the branch</dt><dd>{{ latest_recon.house_keep|money }}</dd>
-    <dt>Held, no broker</dt><dd>{{ latest_recon.held|money }}{% if latest_exceptions %} · <a href="{% url 'statement_exceptions' latest.pk %}">{{ latest_exceptions }} lines to look at</a>{% endif %}</dd>
-  </dl></div>
-  <div><a class="btn" href="{% url 'statement_detail' latest.pk %}">Open {{ latest.label }}</a></div>
-</div></div>
-{% elif is_owner %}<div class="card">No head office statement imported yet. <a href="{% url 'statement_upload' %}">Import one</a>.</div>{% endif %}
-{% if history %}
-<h2>Recent months</h2>
-<div class="tablecard"><table><thead><tr><th>Month</th><th class="num">Commission</th><th class="num">Broker pay</th><th class="num">Branch keeps</th><th class="num">Held</th><th class="num">Transfer</th><th>Status</th></tr></thead><tbody>
-{% for h in history %}<tr><td><a href="{% url 'statement_detail' h.s.pk %}">{{ h.s.label }}</a></td><td class="num">{{ h.commission|money }}</td><td class="num">{{ h.broker_pay|money }}</td><td class="num">{{ h.house_keep|money }}</td><td class="num">{{ h.held|money }}</td><td class="num">{{ h.transfer|money }}</td><td>{% if h.s.is_approved %}<span class="pill pill-ok">Approved</span>{% else %}<span class="pill pill-warn">Open</span>{% endif %}</td></tr>{% endfor %}
-</tbody></table></div>
-{% endif %}
+
+{% if is_staff_only %}
+<h2>Your work</h2>
+<div class="tiles">
+  <a class="tile" href="{% url 'upload_queue' %}?mine=1#uploads"><div class="n">{{ my_uploading }}</div><div class="l">policies you're uploading now</div></a>
+  <a class="tile" href="{% url 'upload_queue' %}?mine=1#changes"><div class="n">{{ my_pch_active }}</div><div class="l">PCHs you're working on now</div></a>
+  <div class="tile"><div class="n">{{ my_uploaded_month }}</div><div class="l">policies you've uploaded in {% now "F" %}<div>{{ my_uploaded_total }} to date</div></div></div>
+  <div class="tile"><div class="n">{{ my_pch_done_month }}</div><div class="l">PCHs you've finished in {% now "F" %}<div>{{ my_pch_done_total }} to date</div></div></div>
+</div>
+<h2>Waiting for the office</h2>
+<div class="tiles">
+  <a class="tile {% if to_upload %}alert{% endif %}" href="{% url 'upload_queue' %}#uploads"><div class="n">{{ to_upload }}</div><div class="l">new policies waiting to be picked up</div></a>
+  <a class="tile {% if pch_waiting %}alert{% endif %}" href="{% url 'upload_queue' %}#changes"><div class="n">{{ pch_waiting }}</div><div class="l">PCH requests waiting to be picked up{% if pch_red %}<div><span class="urg urg-red"><i></i>{{ pch_red }} urgent</span></div>{% endif %}</div></a>
+</div>
+<p><a class="btn" href="{% url 'upload_queue' %}">Go to the upload queue</a></p>
+
+{% elif is_office %}
+<div class="tiles">
+  <a class="tile {% if in_queue %}alert{% endif %}" href="{% url 'upload_queue' %}#uploads"><div class="n">{{ in_queue }}</div><div class="l">Policies submitted for upload</div></a>
+  <a class="tile {% if pch_with_office %}alert{% endif %}" href="{% url 'upload_queue' %}#changes"><div class="n">{{ pch_with_office }}</div><div class="l">Policies with submitted PCH{% if pch_red %}<div><span class="urg urg-red"><i></i>{{ pch_red }} urgent</span></div>{% endif %}</div></a>
+  <a class="tile" href="{% url 'policy_list' %}?status=followup"><div class="n">{{ followups_all }}</div><div class="l">Policies pending follow up</div></a>
+  <a class="tile" href="{% url 'renewals' %}"><div class="n">{{ renewals_due_next }}</div><div class="l">Renewals coming up</div></a>
+  <a class="tile" href="{% url 'policy_list' %}?status=open"><div class="n">{{ open_count }}</div><div class="l">Policies pending commission</div></a>
+</div>
 <h2>Recently added</h2>
-{% include 'desk/_legend.html' %}
 {% include 'desk/_terms_table.html' with rows=recent show_broker=1 %}
+{% endif %}
+
+{% if is_owner %}
+<h2>Payroll totals</h2>
+{% if history %}{% include 'desk/_payroll_totals_table.html' with months=history %}
+<p class="small"><a href="{% url 'payroll_totals' %}">All months →</a></p>
+{% else %}<div class="card muted">No payroll uploaded yet. Accounting uploads each month's payroll from the payroll tool.</div>{% endif %}
+{% endif %}
+
+{% if is_accounting %}
+<h2>Payroll</h2>
+<div class="card"><div class="row">
+  <div class="grow">{% if latest %}Last month uploaded: <b>{{ latest.label }}</b>{% if latest.paid_on %}, brokers paid {{ latest.paid_on|date:"M j, Y" }}{% endif %}.{% else %}No payroll uploaded yet.{% endif %}
+  <div class="muted small" style="margin-top:4px">{{ open_count_all }} policies are not settled yet.</div></div>
+  <div><a class="btn" href="{% url 'payroll' %}">Go to payroll</a></div>
+</div></div>
 {% endif %}
 
 {% if me %}
 {% if is_office %}<h2>Your own book</h2>{% endif %}
 <div class="tiles">
-  <a class="tile" href="{% url 'policy_list' %}?status=open"><div class="n">{{ my_open }}</div><div class="l">of your policies not yet paid</div></a>
-  <a class="tile" href="{% url 'policy_list' %}?status=submitted"><div class="n">{{ my_waiting }}</div><div class="l">with the office to upload</div></a>
-  <a class="tile" href="{% url 'policy_list' %}"><div class="n">{{ my_changes }}</div><div class="l">of your change requests (PCH) open</div></a>
-  {% if my_statement %}<a class="tile" href="{% url 'broker_statement_pdf' my_statement.pk %}"><div class="n">{{ my_statement.total|money }}</div><div class="l">your {{ my_statement.statement.label }} statement (PDF)</div></a>{% endif %}
+  <a class="tile {% if my_followup_n %}alert{% endif %}" href="#follow-up"><div class="n">{{ my_followup_n }}</div><div class="l">pending follow-ups</div></a>
+  <a class="tile" href="{% url 'policy_list' %}"><div class="n">{{ my_changes }}</div><div class="l">open change requests (PCH)</div></a>
+  <a class="tile" href="{% url 'policy_list' %}?month={% now 'Y-m' %}"><div class="n">{{ my_written|money }}</div><div class="l">premium written in {% now "F" %} so far ({{ my_written_n }} polic{{ my_written_n|pluralize:"y,ies" }})</div></a>
+  <a class="tile" href="{% url 'policy_list' %}?status=queue"><div class="n">{{ my_waiting }}</div><div class="l">policies pending upload</div></a>
 </div>
-<p><a class="btn" href="{% url 'intake_new' %}">Add a policy to upload</a></p>
+{% if is_owner %}<p><a class="btn" href="{% url 'intake_new' %}">Add a policy to upload</a></p>{% endif %}
+
+{% with n=my_followup_n %}
+<h2 id="follow-up">Follow-up{% if n %} ({{ n }}){% endif %}</h2>
+<div class="tablecard followups"><table><thead><tr><th class="nowrap">Customer #</th><th>Policy</th><th>Client</th><th>What</th><th>Uploaded</th><th></th></tr></thead><tbody>
+{% for t in my_followups %}<tr class="row-fol">
+<td class="nowrap">{% cust t.policy.client %}</td>
+<td class="nowrap"><a class="pol" href="{% url 'policy_detail' t.policy_id %}">{{ t.policy.title }}</a></td>
+<td><a href="{% url 'client_detail' t.policy.client_id %}">{{ t.policy.client.name }}</a></td>
+<td>{{ t.get_kind_display }} · {{ t.policy.line }}{% if t.policy.insurer %} · {{ t.policy.insurer }}{% endif %}<div class="muted small">{{ t.period }}</div></td>
+<td class="nowrap {% if t.uploaded_at|older:2 %}late{% endif %}">{{ t.uploaded_at|ago }} ago<div class="muted small">{{ t.uploaded_by|who:"" }}</div></td>
+<td class="nowrap"><div class="qa"><form method="post" action="{% url 'term_action' t.pk 'followup' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'home' %}#follow-up"><button class="btn small">Follow-up complete</button></form></div></td>
+</tr>{% endfor %}
+{% for c in my_change_followups %}<tr class="row-fol">
+<td class="nowrap">{% cust c.policy.client %}</td>
+<td class="nowrap"><a class="pol" href="{% url 'policy_detail' c.policy_id %}">{{ c.policy.title }}</a></td>
+<td><a href="{% url 'client_detail' c.policy.client_id %}">{{ c.policy.client.name }}</a></td>
+<td>{% pch_tag %} <span class="pchtext">{{ c.request }}</span>{% if c.outcome %}<div class="muted small">Office: {{ c.outcome }}</div>{% endif %}</td>
+<td class="nowrap {% if c.done_at|older:2 %}late{% endif %}">{{ c.done_at|ago }} ago<div class="muted small">{{ c.done_by|who:"" }}</div></td>
+<td class="nowrap"><div class="qa">{% url 'home' as home_url %}{% include 'desk/_change_followup.html' with next=home_url|add:"#follow-up" %}</div></td>
+</tr>{% endfor %}
+{% if not n %}<tr><td colspan="6" class="empty">Nothing to follow up.</td></tr>{% endif %}
+</tbody></table></div>
+{% endwith %}
+
 {% if not is_office %}<h2>Your recent policies</h2>{% include 'desk/_terms_table.html' with rows=my_recent %}{% endif %}
 {% endif %}
 {% endblock %}

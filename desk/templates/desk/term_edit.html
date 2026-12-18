@@ -1,11 +1,11 @@
 {% extends 'desk/base.html' %}
-{% block title %}Edit {{ t.policy.client.name }}{% endblock %}
+{% block title %}Edit {{ t.policy.title }}{% endblock %}
 {% block content %}
-<h1>Edit: {{ t.policy.client.name }}</h1><p class="sub">{{ t.policy.line }} · {{ t.get_kind_display }} starting {{ t.term_start|date:"M j, Y" }}</p>
+<h1>Edit {% if t.policy.policy_number %}policy {{ t.policy.policy_number }}{% else %}new {{ t.policy.line|lower }} policy{% endif %}</h1><p class="sub">{{ t.policy.client.name }} · {{ t.policy.line }} · {{ t.years }} ({{ t.get_kind_display|lower }} starting {{ t.term_start|date:"M j, Y" }})</p>
 <form method="post" class="card form" style="max-width:760px">{% csrf_token %}
-<h3 style="margin-top:0">This term</h3><div class="grid2">{% include 'desk/_form.html' with form=form %}</div>
+<h3 style="margin-top:0">This year ({{ t.years }})</h3><div class="grid2">{% include 'desk/_form.html' with form=form %}</div>
 {% if pform %}<h3>The policy</h3><div class="grid2">{% include 'desk/_form.html' with form=pform %}</div>
-<p class="help muted small">Changing the broker moves this policy and its open terms to them. Terms already paid keep the broker who was paid.</p>{% endif %}
-<div class="actions"><button class="btn">Save</button><a href="{% url 'term_detail' t.pk %}">Cancel</a></div>
+{% endif %}
+<div class="actions"><button class="btn">Save</button><a href="{% url 'policy_detail' t.policy_id %}">Cancel</a></div>
 </form>
 {% endblock %}

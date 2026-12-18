@@ -2,13 +2,15 @@
 {% block title %}Renewals{% endblock %}
 {% block content %}
 <div class="row" style="justify-content:space-between;align-items:center">
-<div><h1>Renewals: {{ month|date:"F Y" }}</h1><p class="sub">Renewals are expected the month a term ends. Head office paying one marks it paid; one that doesn't renew, mark lost.</p></div>
+<div><h1>Renewals: {{ month|date:"F Y" }}</h1></div>
 <div class="actions"><a class="btn ghost small" href="?month={{ prev|date:'Y-m' }}">&larr; {{ prev|date:"M Y" }}</a><a class="btn ghost small" href="?month={{ next|date:'Y-m' }}">{{ next|date:"M Y" }} &rarr;</a></div></div>
-<h2>Due without a renewal yet ({{ due|length }})</h2>
-{% if due %}<form method="post">{% csrf_token %}<p><button class="btn">Add these {{ due|length }} as expected renewals</button></p></form>{% endif %}
-<div class="tablecard"><table><thead><tr><th>Client</th><th>Line</th><th>Insurer</th><th>Policy #</th><th>Broker</th><th>Term ends</th><th class="num">Last premium</th></tr></thead><tbody>
-{% for t in due %}<tr><td><a href="{% url 'term_detail' t.pk %}">{{ t.policy.client.name }}</a></td><td>{{ t.policy.line }}</td><td>{{ t.policy.insurer|default:"" }}</td><td>{{ t.policy.policy_number }}</td><td>{{ t.policy.broker }}</td><td>{{ t.term_end|date:"M j, Y" }}</td><td class="num">{{ t.premium|money }}</td></tr>
-{% empty %}<tr><td colspan="7" class="empty">None.</td></tr>{% endfor %}</tbody></table></div>
-<h2>Expected this month ({{ expected|length }})</h2>
-{% include 'desk/_terms_table.html' with rows=expected show_broker=1 actions='desk/_renewal_actions.html' %}
+<h2>Due, no renewal yet ({{ due|length }})</h2>
+{% if due %}<form method="post">{% csrf_token %}<p><button class="btn ghost">Add these {{ due|length }} as expected renewals</button></p></form>{% endif %}
+<div class="tablecard"><table><thead><tr><th>Policy</th><th>Client</th><th>Line</th><th>Insurer</th>{% if everyone %}<th>Account exec</th>{% endif %}<th>Year ends</th><th class="num">Last premium</th><th></th></tr></thead><tbody>
+{% for t in due %}<tr><td class="nowrap"><a class="pol" href="{% url 'policy_detail' t.policy_id %}">{{ t.policy.title }}</a></td><td><a href="{% url 'client_detail' t.policy.client_id %}">{{ t.policy.client.name }}</a></td><td>{{ t.policy.line }}</td><td>{{ t.policy.insurer|default:"" }}</td>{% if everyone %}<td>{{ t.policy.broker }}</td>{% endif %}<td class="nowrap">{{ t.term_end|date:"M j, Y" }}</td><td class="num">{{ t.premium|money }}</td>
+<td class="nowrap"><div class="qa"><a class="btn small" href="{% url 'intake_new' %}?from={{ t.pk }}">Renew</a>
+<form method="post" action="{% url 'term_action' t.pk 'notrenewing' %}" onsubmit="return confirm('Mark {{ t.policy.title|escapejs }} as not renewing?')">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"><button class="btn small ghost">Not renewing</button></form></div></td></tr>
+{% empty %}<tr><td colspan="8" class="empty">None.</td></tr>{% endfor %}</tbody></table></div>
+<h2>Expected renewals ({{ expected|length }})</h2>
+{% include 'desk/_terms_table.html' with rows=expected show_broker=everyone actions='desk/_renewal_actions.html' %}
 {% endblock %}

@@ -2,12 +2,28 @@
 {% block title %}Upload queue{% endblock %}
 {% block content %}
 <h1>Upload queue</h1>
-<p class="sub">New policies and policy changes (PCH) from brokers and staff. <b>Pick up</b> an item so everyone can see it is being worked on, then enter the policy # and mark it <b>uploaded</b> (a PCH is marked <b>done</b>).</p>
-{% include 'desk/_legend.html' %}
-<h2>Waiting to be picked up ({{ waiting|length }})</h2>
-{% include 'desk/_queue_table.html' with rows=waiting stage='waiting' %}
-<h2 id="processing">Processing ({{ processing|length }}) <a class="small" style="font-weight:400" href="?{% if not mine %}mine=1{% endif %}#processing">{% if mine %}Show everyone's{% else %}Show only mine{% endif %}</a></h2>
-{% include 'desk/_queue_table.html' with rows=processing stage='processing' %}
-<h2>Finished in the last 7 days ({{ done|length }})</h2>
-{% include 'desk/_queue_table.html' with rows=done stage='done' %}
+
+<p class="jump"><a href="#uploads">New policies: {{ uploads.waiting|length }} waiting, {{ uploads.processing|length }} processing</a>
+<a href="#changes">Policy changes: {{ changes.waiting|length }} waiting, {{ changes.processing|length }} processing{% if red %} <span class="urg urg-red"><i></i>{{ red }} urgent</span>{% endif %}</a>
+<a href="?{% if not mine %}mine=1{% endif %}">{% if mine %}Show everyone's work{% else %}Show only what I'm processing{% endif %}</a></p>
+
+<section class="queue" id="uploads">
+<h2>New policies to upload</h2>
+<h3>Waiting to be picked up ({{ uploads.waiting|length }})</h3>
+{% include 'desk/_queue_table.html' with rows=uploads.waiting stage='waiting' %}
+<h3>Processing ({{ uploads.processing|length }}){% if mine %} <span class="muted small" style="font-weight:400">· only yours</span>{% endif %}</h3>
+{% include 'desk/_queue_table.html' with rows=uploads.processing stage='processing' %}
+<h3>Uploaded in the last 7 days ({{ uploads.done|length }})</h3>
+{% include 'desk/_queue_table.html' with rows=uploads.done stage='done' %}
+</section>
+
+<section class="queue" id="changes">
+<h2>Policy change queue (PCH)</h2>
+<h3>Waiting to be picked up ({{ changes.waiting|length }})</h3>
+{% include 'desk/_queue_table.html' with rows=changes.waiting stage='waiting' pch=1 %}
+<h3>Processing ({{ changes.processing|length }}){% if mine %} <span class="muted small" style="font-weight:400">· only yours</span>{% endif %}</h3>
+{% include 'desk/_queue_table.html' with rows=changes.processing stage='processing' pch=1 %}
+<h3>Done in the last 7 days ({{ changes.done|length }})</h3>
+{% include 'desk/_queue_table.html' with rows=changes.done stage='done' pch=1 %}
+</section>
 {% endblock %}

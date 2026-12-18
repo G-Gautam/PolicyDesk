@@ -193,3 +193,9 @@ def brokers_rates(text):
         if recent:
             out[name] = collections.Counter(recent[-20:]).most_common(1)[0][0]
     return out
+
+
+def ptype(r):
+    """Auto / Home / Commercial from the AR sheet's policy-type column (same rule as the payroll tool)."""
+    p = (r.get('policy_type') or '').lower()
+    return 'Auto' if 'auto' in p else 'Home' if any(x in p for x in ('home', 'tenant', 'condo', 'rent')) else ('Commercial' if p else '')

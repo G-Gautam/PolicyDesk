@@ -1,0 +1,124 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}{{ policy.title }} · {{ policy.client.name }}{% endblock %}
+{% block content %}
+<div class="row" style="justify-content:space-between;align-items:flex-start">
+<div>
+<p class="crumb"><a href="{% url 'client_detail' policy.client.pk %}">{{ policy.client.name }}</a></p>
+<div>{% cust policy.client big=True %}</div>
+<h1>{% if policy.policy_number %}Policy {{ policy.policy_number }}{% else %}New {{ policy.line|lower }} policy <span class="muted" style="font-weight:400">(no policy # yet)</span>{% endif %}</h1>
+<p class="sub">{{ policy.line }}{% if policy.insurer %} · {{ policy.insurer }}{% endif %} · {{ t.years }} · {% status_pill t %}</p></div>
+<div class="actions">
+  <button class="btn ghost" type="button" data-link="{{ share_url }}" onclick="copyPolicyLink(this)">Copy link</button>
+  {% if can_edit %}<a class="btn ghost" href="{% url 'term_edit' t.pk %}">Edit</a>{% endif %}
+  {% if t.pk == latest.pk and t.is_uploaded and can_renew %}<a class="btn ghost" href="{% url 'intake_new' %}?from={{ t.pk }}">Add renewal</a>{% endif %}
+</div></div>
+
+{% if t.pk != latest.pk %}<div class="card note">You're looking at an earlier year of this policy ({{ t.years }}). <a href="{% url 'policy_detail' policy.pk %}">Go to the latest year ({{ latest.years }}) →</a></div>{% endif %}
+
+{% if t.status == 'lost' or t.status == 'cancelled' %}
+<div class="card note">This year was marked <b>{{ t.get_status_display|lower }}</b>.</div>
+{% elif t.status == 'expected' %}
+<div class="card note">Renewal expected on {{ t.term_start|date:"M j, Y" }}.{% if can_renew %}
+<div class="actions" style="margin-top:8px"><form method="post" action="{% url 'term_action' t.pk 'submit' %}" class="inline">{% csrf_token %}<button class="btn small">Send for upload</button></form>
+<form method="post" action="{% url 'term_action' t.pk 'lost' %}" class="inline">{% csrf_token %}<button class="btn small danger">Lost</button></form></div>{% endif %}</div>
+{% else %}
+<ol class="stages" aria-label="Where this policy is">
+{% for code, label in stages %}<li class="{% if forloop.counter0 < stage_index %}done{% elif forloop.counter0 == stage_index %}now{% endif %}"><span>{{ label }}</span></li>{% endfor %}
+</ol>
+{% endif %}
+
+<div class="row">
+<div class="card grow"><dl class="kv">
+  <dt>Customer #</dt><dd>{% cust policy.client %}</dd>
+  <dt>Client</dt><dd><a href="{% url 'client_detail' policy.client.pk %}">{{ policy.client.name }}</a>{% if other_policies %} <span class="muted small">· {{ other_policies|length }} other polic{{ other_policies|length|pluralize:"y,ies" }}</span>{% endif %}</dd>
+  <dt>Account exec</dt><dd>{{ t.broker|default:"—" }}</dd>
+  <dt>Account rep</dt><dd>{{ t.rep_name|default:"—" }}</dd>
+  <dt>This year</dt><dd>{{ t.period }} <span class="muted small">· {{ t.get_kind_display }}</span></dd>
+  <dt>Payroll month</dt><dd>{{ t.intake_month|date:"F Y" }}</dd>
+  <dt>Premium</dt><dd>{{ t.premium|money|default:"—" }}{% if t.status == 'paid' %} <span class="muted small">(head office's)</span>{% endif %}</dd>
+  <dt>Commission rate</dt><dd>{{ t.commission_rate|pct|default:"—" }}</dd>
+  {% if t.renewal_of %}<dt>Renews</dt><dd><a href="{% url 'policy_detail' policy.pk %}?year={{ t.renewal_of.pk }}">{{ t.renewal_of.years }}</a></dd>{% endif %}
+  {% if t.paid_statement %}<dt>Settled on</dt><dd>{% if is_accounting %}<a href="{% url 'payroll_month' t.paid_statement.pk %}">{{ t.paid_statement.label }} payroll</a>{% else %}{{ t.paid_statement.label }} payroll{% endif %}</dd>{% endif %}
+  {% if t.notes %}<dt>Notes</dt><dd>{{ t.notes|linebreaksbr }}</dd>{% endif %}
+  {% if t.source_ref %}<dt>Imported from</dt><dd class="muted">{{ t.source_ref }}</dd>{% endif %}
+</dl></div>
+
+<div class="card" style="min-width:300px;max-width:420px">
+  <h3 style="margin-top:0">Progress</h3>
+  <ul class="timeline">
+    {% if t.source == 'import' %}<li>Imported from the AR sheet</li>
+    {% elif t.source == 'statement' %}<li>Added from head office's statement</li>
+    {% elif t.status == 'expected' %}<li>Renewal expected {{ t.term_start|date:"M j, Y" }}</li>
+    {% else %}<li>Added {{ t.submitted_at|date:"M j, Y" }}{% if t.submitted_by %} by {{ t.submitted_by|who }}{% endif %}</li>{% endif %}
+    {% if t.picked_at %}<li>Picked up {{ t.picked_at|date:"M j, Y" }}{% if t.picked_by %} by {{ t.picked_by|who }}{% endif %}{% if t.status == 'processing' %} (processing){% endif %}</li>{% endif %}
+    {% if t.uploaded_at %}<li>Uploaded {{ t.uploaded_at|date:"M j, Y" }}{% if t.uploaded_by %} by {{ t.uploaded_by|who }}{% endif %}{% if policy.policy_number %} · policy # {{ policy.policy_number }}{% endif %}</li>{% endif %}
+    {% if t.followed_up_at %}<li>Follow-up complete {{ t.followed_up_at|date:"M j, Y" }}{% if t.followed_up_by %} by {{ t.followed_up_by|who }}{% endif %}</li>{% endif %}
+    {% if t.paid_statement %}<li>Settled on the {{ t.paid_statement.label }} payroll</li>{% endif %}
+  </ul>
+
+  {% if t.status == 'followup' %}
+  <div class="followbox">
+    <b>Pending follow-up</b>
+    {% if t.uploaded_at %}<p class="small" style="margin:4px 0 8px">Uploaded {{ t.uploaded_at|ago }} ago</p>{% endif %}
+    {% if can_follow_up %}<form method="post" action="{% url 'term_action' t.pk 'followup' %}">{% csrf_token %}<button class="btn small">Follow-up complete</button></form>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if is_office %}<div style="margin-top:12px" class="actions">
+    {% if t.status == 'submitted' %}
+      <form method="post" action="{% url 'term_action' t.pk 'pickup' %}" class="inline">{% csrf_token %}<button class="btn small">Pick up</button></form>{% endif %}
+    {% if t.status == 'processing' %}
+      <form method="post" action="{% url 'term_action' t.pk 'uploaded' %}" class="inline actions">{% csrf_token %}{{ number_form.policy_number }}<button class="btn small">Mark uploaded</button></form>
+      <form method="post" action="{% url 'term_action' t.pk 'release' %}" class="inline">{% csrf_token %}<button class="btn small ghost">Put back</button></form>{% endif %}
+    {% if t.status == 'followup' or t.status == 'uploaded' %}
+      <form method="post" action="{% url 'term_action' t.pk 'number' %}" class="inline actions">{% csrf_token %}{{ number_form.policy_number }}<button class="btn small ghost">Fix policy #</button></form>{% endif %}
+    {% if t.is_open %}
+      <form method="post" action="{% url 'term_action' t.pk 'lost' %}" class="inline">{% csrf_token %}<button class="btn small danger">Lost</button></form>
+      <form method="post" action="{% url 'term_action' t.pk 'cancelled' %}" class="inline">{% csrf_token %}<button class="btn small danger">Cancelled</button></form>
+    {% endif %}
+    {% if is_owner and t.status == 'lost' or is_owner and t.status == 'cancelled' %}
+      <form method="post" action="{% url 'term_action' t.pk 'reopen' %}" class="inline">{% csrf_token %}<button class="btn small ghost">Reopen</button></form>{% endif %}
+  </div>{% endif %}
+  {% if t.status == 'submitted' and can_edit %}
+    <form method="post" action="{% url 'term_action' t.pk 'withdraw' %}" style="margin-top:10px" onsubmit="return confirm('Withdraw this policy from the upload queue?')">{% csrf_token %}<button class="btn small danger">Withdraw</button></form>{% endif %}
+</div>
+</div>
+
+{% if can_request_change or changes %}<h2>Policy changes (PCH)</h2>{% endif %}
+{% if can_request_change %}<div class="card changebox">
+<form method="post" action="{% url 'change_new' t.pk %}">{% csrf_token %}{{ change_form.request }}
+<div class="urgpick" role="radiogroup" aria-label="How urgent?"><span class="small muted">How urgent?</span>
+{% for v, l in urgencies %}<label class="uo uo-{{ v }}"><input type="radio" name="urgency" value="{{ v }}"{% if forloop.first %} checked{% endif %} required><span><i></i>{{ l }}</span></label>{% endfor %}</div>
+<p style="margin:10px 0 0"><button class="btn small">Send change request</button></p></form>
+</div>{% endif %}
+{% if changes %}<div class="tablecard" style="margin-top:12px"><table><thead><tr><th>Asked</th><th>Urgency</th><th>Change needed</th><th>Status</th><th>Progress</th><th></th></tr></thead><tbody>
+{% for c in changes %}<tr class="{{ c.status|row_status }}"><td class="nowrap">{{ c.requested_at|date:"M j, Y" }}<div class="muted small">{{ c.requested_by|who:"" }}</div></td>
+<td class="nowrap">{% urgency_pill c %}{% if c.status == 'submitted' or c.status == 'processing' %}{% if is_office or c.broker_id == my_broker_id or c.requested_by_id == user.id %}<form method="post" action="{% url 'change_action' c.pk 'urgency' %}" class="urgchange">{% csrf_token %}<select name="urgency" aria-label="Change urgency" onchange="this.form.submit()">{% for v, l in urgencies %}<option value="{{ v }}"{% if v == c.urgency %} selected{% endif %}>{{ l }}</option>{% endfor %}</select><noscript><button class="btn small ghost">Change</button></noscript></form>{% endif %}{% endif %}</td>
+<td><div class="pchtext">{{ c.request }}</div></td><td>{% change_pill c %}</td>
+<td class="small">{% if c.done_at %}Done {{ c.done_at|date:"M j" }} by {{ c.done_by|who }}{% if c.outcome %}<div>{{ c.outcome }}</div>{% endif %}{% elif c.status == 'processing' %}{{ c.picked_by|who }} is on it{% else %}Not picked up yet{% endif %}
+{% if c.followed_up_at %}<div>Follow-up complete {{ c.followed_up_at|date:"M j" }} by {{ c.followed_up_by|who }}</div>{% endif %}
+{% if c.status == 'settled' %}<div>{% if c.settled_statement %}Settled on the {{ c.settled_statement.label }} payroll{% elif c.no_premium_change %}Settled: no premium change{% else %}Settled {{ c.settled_at|date:"M j" }}{% endif %}</div>{% endif %}</td>
+<td class="nowrap"><div class="qa">
+{% if is_office and c.status == 'submitted' %}<form method="post" action="{% url 'change_action' c.pk 'pickup' %}">{% csrf_token %}<button class="btn small">Pick up</button></form>
+{% elif is_office and c.status == 'processing' %}<form method="post" action="{% url 'change_action' c.pk 'done' %}" class="actions">{% csrf_token %}<input name="outcome" placeholder="Note (optional)" size="14"><button class="btn small">Done</button></form>
+{% elif c.status == 'followup' and is_office or c.status == 'followup' and c.broker_id == my_broker_id or c.requested_by_id == user.id %}{% include 'desk/_change_followup.html' %}
+{% elif is_office and c.status == 'payment' %}<form method="post" action="{% url 'change_action' c.pk 'settle' %}" onsubmit="return confirm('Mark this PCH settled without a payroll month?')">{% csrf_token %}<button class="btn small ghost">Mark settled</button></form>
+{% elif c.status == 'submitted' and c.broker_id == my_broker_id or c.requested_by_id == user.id %}<form method="post" action="{% url 'change_action' c.pk 'withdraw' %}" onsubmit="return confirm('Withdraw this change request?')">{% csrf_token %}<button class="btn small danger">Withdraw</button></form>{% endif %}
+</div></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+
+<h2>Renewal history</h2>
+<div class="tablecard"><table><thead><tr><th>Year</th><th>Dates</th><th>Type</th><th>Account exec</th><th>Payroll month</th><th class="num">Premium</th><th>Status</th></tr></thead><tbody>
+{% for c in chain %}<tr class="{{ c.status|row_status }}{% if c.pk == t.pk %} current{% endif %}"><td><a href="{% url 'policy_detail' policy.pk %}{% if c.pk != latest.pk %}?year={{ c.pk }}{% endif %}">{{ c.years }}</a>{% if c.pk == t.pk %} <span class="muted small">(showing)</span>{% endif %}</td><td class="nowrap">{{ c.period }}</td><td>{{ c.get_kind_display }}</td><td>{{ c.broker|default:"—" }}</td><td>{{ c.intake_month|date:"M Y" }}</td><td class="num">{{ c.premium|money }}</td><td>{% status_pill c %}</td></tr>{% endfor %}
+</tbody></table></div>
+
+{% if other_policies %}<h2>Other policies for {{ policy.client.name }}</h2>
+<p><a href="{% url 'client_detail' policy.client.pk %}">See all of {{ policy.client.name }}'s policies →</a></p>{% endif %}
+
+{% if is_office %}<h2>History of this policy</h2>
+{% include 'desk/_history.html' with events=events %}{% endif %}
+<script>
+function copyPolicyLink(b){var u=b.getAttribute('data-link');function done(){b.textContent='Link copied';setTimeout(function(){b.textContent='Copy link'},2500)}
+ if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(u).then(done,function(){window.prompt('Copy this link:',u)})}else{window.prompt('Copy this link:',u)}}
+</script>
+{% endblock %}
