@@ -13,6 +13,7 @@ urlpatterns = [
     path('terms/<int:pk>/change/', views.change_new, name='change_new'),
     path('terms/<int:pk>/<str:action>/', views.term_action, name='term_action'),
     path('queue/', views.upload_queue, name='upload_queue'),
+    path('pch/', views.pch_queue, name='pch_queue'),
     path('changes/<int:pk>/<str:action>/', views.change_action, name='change_action'),
     path('renewals/', views.renewals, name='renewals'),
     path('payroll/', views.payroll, name='payroll'),
@@ -30,5 +31,9 @@ urlpatterns = [
     path('people/', views.people, name='people'),
     path('people/<int:pk>/toggle/', views.person_disable, name='person_disable'),
     path('people/<int:pk>/role/', views.person_role, name='person_role'),
+    path('people/<int:pk>/delete/', views.person_delete, name='person_delete'),
+    path('people/<int:pk>/authorized/', views.person_auth_add, name='person_auth_add'),
+    path('people/<int:pk>/authorized/<int:auth_id>/remove/', views.person_auth_remove, name='person_auth_remove'),
+    path('switch/', views.switch_profile, name='switch_profile'),
     path('audit/', views.audit_log, name='audit_log'),
 ]

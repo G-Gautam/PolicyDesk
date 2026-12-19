@@ -11,21 +11,28 @@
     <a href="{% url 'home' %}" class="{% if n == 'home' %}on{% endif %}">Home</a>
     {% if can_list_policies %}<a href="{% url 'policy_list' %}" class="{% if n == 'policy_list' or n == 'policy_detail' or n == 'client_detail' %}on{% endif %}">Policies</a>{% endif %}
     {% if can_add_policy %}<a href="{% url 'intake_new' %}" class="{% if n == 'intake_new' %}on{% endif %}">Add policy</a>{% endif %}
-    {% if is_office %}<a href="{% url 'upload_queue' %}" class="{% if n == 'upload_queue' %}on{% endif %}">Upload queue</a>{% endif %}
+    {% if is_office %}<a href="{% url 'upload_queue' %}" class="{% if n == 'upload_queue' %}on{% endif %}">Upload queue</a>
+    <a href="{% url 'pch_queue' %}" class="{% if n == 'pch_queue' %}on{% endif %}">PCH queue</a>{% endif %}
     {% if does_renewals %}<a href="{% url 'renewals' %}" class="{% if n == 'renewals' %}on{% endif %}">Renewals</a>{% endif %}
     {% if is_accounting %}<a href="{% url 'payroll' %}" class="{% if n == 'payroll' or n == 'payroll_month' %}on{% endif %}">Payroll</a>{% endif %}
     {% if is_owner %}<a href="{% url 'payroll_totals' %}" class="{% if n == 'payroll_totals' %}on{% endif %}">Payroll totals</a>{% endif %}
-    {% if my_broker %}<a href="{% url 'my_statements' %}" class="{% if n == 'my_statements' %}on{% endif %}">My statements</a>{% endif %}
+    {% if sees_statements %}<a href="{% url 'my_statements' %}" class="{% if n == 'my_statements' %}on{% endif %}">My statements</a>{% endif %}
     {% if is_owner %}
     <a href="{% url 'broker_list' %}" class="{% if 'broker' in n %}on{% endif %}">Brokers</a>
     <a href="{% url 'people' %}" class="{% if n == 'people' %}on{% endif %}">People</a>
     <a href="{% url 'audit_log' %}" class="{% if n == 'audit_log' %}on{% endif %}">Activity</a>
     {% endif %}
   </nav>
-  <div class="who">{{ user|who }}
+  <div class="who">{% if switch_to %}<form method="post" action="{% url 'switch_profile' %}" class="switcher">{% csrf_token %}
+    <select name="profile" onchange="this.form.submit()" aria-label="Profile">
+      <option value="">{{ user|who }}</option>
+      {% for p in switch_to %}<option value="{{ p.pk }}" {% if acting_for and acting_for.pk == p.pk %}selected{% endif %}>{{ p|who }}</option>{% endfor %}
+    </select><noscript><button>Go</button></noscript></form>{% else %}{{ user|who }}{% endif %}
     <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Sign out</button></form></div>
   {% endwith %}{% endif %}
 </div></header>
+{% if acting_for %}<div class="acting"><div class="wrap">Working as <b>{{ acting_for|who }}</b>
+<form method="post" action="{% url 'switch_profile' %}">{% csrf_token %}<button>Switch back to {{ user|who }}</button></form></div></div>{% endif %}
 <main class="wrap">
   {% if messages %}<ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>{% endif %}
   {% block content %}{% endblock %}

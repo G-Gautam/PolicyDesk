@@ -1,5 +1,5 @@
 {% if form.non_field_errors %}<div class="err">{{ form.non_field_errors }}</div>{% endif %}
 {% for f in form %}{% if f.is_hidden %}{{ f }}{% else %}
-<div class="field">{% if f.field.widget.input_type == 'checkbox' %}<label>{{ f }} {{ f.label }}</label>{% else %}<label for="{{ f.id_for_label }}">{{ f.label }}{% if not f.field.required %} <span class="muted small">(optional)</span>{% endif %}</label>{{ f }}{% endif %}
+<div class="field">{% if f.widget_type == 'checkboxselectmultiple' %}<label>{{ f.label }}</label><div class="checks">{{ f }}</div>{% elif f.field.widget.input_type == 'checkbox' %}<label>{{ f }} {{ f.label }}</label>{% else %}<label for="{{ f.id_for_label }}">{{ f.label }}{% if not f.field.required %} <span class="muted small">(optional)</span>{% endif %}</label>{{ f }}{% endif %}
 {% for e in f.errors %}<div class="err">{{ e }}</div>{% endfor %}</div>
 {% endif %}{% endfor %}

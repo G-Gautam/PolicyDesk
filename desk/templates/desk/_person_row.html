@@ -1,0 +1,6 @@
+<tr class="{% if not u.is_active %}muted{% endif %}"><td>{{ u.get_full_name|default:"—" }}{% if u == user %} <span class="muted small">(you)</span>{% endif %}</td><td>{{ u.username }}</td>
+<td>{% for r in u.role_list %}<span class="pill {% if r == 'No access' %}pill-muted{% else %}pill-role{% endif %}">{{ r }}</span> {% endfor %}</td>
+<td>{{ u.broker|default:"" }}</td><td>{{ u.auth_names|join:", " }}</td><td class="nowrap">{{ u.last_login|date:"M j, Y"|default:"never" }}</td>
+<td class="nowrap">{% if u.manageable or u == user %}<a class="btn small ghost" href="{% url 'person_role' u.pk %}">Edit</a>{% endif %}
+{% if u.manageable %}<form method="post" action="{% url 'person_disable' u.pk %}" class="inline">{% csrf_token %}<button class="btn small ghost">{% if u.is_active %}Archive{% else %}Restore{% endif %}</button></form>
+<form method="post" action="{% url 'person_delete' u.pk %}" class="inline" onsubmit="return confirm('Delete {{ u.username|escapejs }} for good?')">{% csrf_token %}<button class="btn small danger">Delete</button></form>{% endif %}</td></tr>

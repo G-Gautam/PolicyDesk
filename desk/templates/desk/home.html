@@ -9,22 +9,22 @@
 {% if is_staff_only %}
 <h2>Your work</h2>
 <div class="tiles">
-  <a class="tile" href="{% url 'upload_queue' %}?mine=1#uploads"><div class="n">{{ my_uploading }}</div><div class="l">policies you're uploading now</div></a>
-  <a class="tile" href="{% url 'upload_queue' %}?mine=1#changes"><div class="n">{{ my_pch_active }}</div><div class="l">PCHs you're working on now</div></a>
+  <a class="tile" href="{% url 'upload_queue' %}?mine=1"><div class="n">{{ my_uploading }}</div><div class="l">policies you're uploading now</div></a>
+  <a class="tile" href="{% url 'pch_queue' %}?mine=1"><div class="n">{{ my_pch_active }}</div><div class="l">PCHs you're working on now</div></a>
   <div class="tile"><div class="n">{{ my_uploaded_month }}</div><div class="l">policies you've uploaded in {% now "F" %}<div>{{ my_uploaded_total }} to date</div></div></div>
   <div class="tile"><div class="n">{{ my_pch_done_month }}</div><div class="l">PCHs you've finished in {% now "F" %}<div>{{ my_pch_done_total }} to date</div></div></div>
 </div>
 <h2>Waiting for the office</h2>
 <div class="tiles">
-  <a class="tile {% if to_upload %}alert{% endif %}" href="{% url 'upload_queue' %}#uploads"><div class="n">{{ to_upload }}</div><div class="l">new policies waiting to be picked up</div></a>
-  <a class="tile {% if pch_waiting %}alert{% endif %}" href="{% url 'upload_queue' %}#changes"><div class="n">{{ pch_waiting }}</div><div class="l">PCH requests waiting to be picked up{% if pch_red %}<div><span class="urg urg-red"><i></i>{{ pch_red }} urgent</span></div>{% endif %}</div></a>
+  <a class="tile {% if to_upload %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ to_upload }}</div><div class="l">new policies waiting to be picked up</div></a>
+  <a class="tile {% if pch_waiting %}alert{% endif %}" href="{% url 'pch_queue' %}"><div class="n">{{ pch_waiting }}</div><div class="l">PCH requests waiting to be picked up{% if pch_red %}<div><span class="urg urg-red"><i></i>{{ pch_red }} urgent</span></div>{% endif %}</div></a>
 </div>
-<p><a class="btn" href="{% url 'upload_queue' %}">Go to the upload queue</a></p>
+<p><a class="btn" href="{% url 'upload_queue' %}">Go to the upload queue</a> <a class="btn" href="{% url 'pch_queue' %}">Go to the PCH queue</a></p>
 
 {% elif is_office %}
 <div class="tiles">
-  <a class="tile {% if in_queue %}alert{% endif %}" href="{% url 'upload_queue' %}#uploads"><div class="n">{{ in_queue }}</div><div class="l">Policies submitted for upload</div></a>
-  <a class="tile {% if pch_with_office %}alert{% endif %}" href="{% url 'upload_queue' %}#changes"><div class="n">{{ pch_with_office }}</div><div class="l">Policies with submitted PCH{% if pch_red %}<div><span class="urg urg-red"><i></i>{{ pch_red }} urgent</span></div>{% endif %}</div></a>
+  <a class="tile {% if in_queue %}alert{% endif %}" href="{% url 'upload_queue' %}"><div class="n">{{ in_queue }}</div><div class="l">Policies submitted for upload</div></a>
+  <a class="tile {% if pch_with_office %}alert{% endif %}" href="{% url 'pch_queue' %}"><div class="n">{{ pch_with_office }}</div><div class="l">Policies with submitted PCH{% if pch_red %}<div><span class="urg urg-red"><i></i>{{ pch_red }} urgent</span></div>{% endif %}</div></a>
   <a class="tile" href="{% url 'policy_list' %}?status=followup"><div class="n">{{ followups_all }}</div><div class="l">Policies pending follow up</div></a>
   <a class="tile" href="{% url 'renewals' %}"><div class="n">{{ renewals_due_next }}</div><div class="l">Renewals coming up</div></a>
   <a class="tile" href="{% url 'policy_list' %}?status=open"><div class="n">{{ open_count }}</div><div class="l">Policies pending commission</div></a>

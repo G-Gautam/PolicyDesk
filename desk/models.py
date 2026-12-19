@@ -89,6 +89,21 @@ def exec_and_rep(broker):
     return broker, default_rep()
 
 
+class AuthorizedUser(models.Model):
+    """`user` may work as `profile`: they switch to that person's broker view (without their statements or pay)."""
+    profile = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='authorized_users')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='authorized_for')
+    added_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name='+')
+    added_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['profile', 'user'], name='one_authorization_per_pair')]
+
+    def __str__(self):
+        return '%s can work as %s' % (display_name(self.user), display_name(self.profile))
+
+
 class Rate(models.Model):
     BRANCH, HEAD_OFFICE = 'branch', 'head_office'
     broker = models.ForeignKey(Broker, on_delete=models.CASCADE, related_name='rates')
@@ -388,6 +403,9 @@ def audit_event(user, action, obj, detail='', changes=None, policy=None):
     """An unsaved history entry. `changes` is a list of (field, before, after); rows that didn't change are dropped."""
     rows = [[str(f), '' if a is None else str(a), '' if b is None else str(b)] for f, a, b in (changes or [])
             if str(a if a is not None else '') != str(b if b is not None else '')]
+    acting = getattr(user, '_acting_for', None)        # an authorized user working as someone else
+    if acting is not None:
+        detail = (detail + ' · ' if detail else '') + 'working as %s' % display_name(acting)
     return AuditEvent(
         user=user if user and getattr(user, 'is_authenticated', False) else None, action=action[:80],
         object_type=obj.__class__.__name__, object_id=str(obj.pk), subject=subject_of(obj)[:200],

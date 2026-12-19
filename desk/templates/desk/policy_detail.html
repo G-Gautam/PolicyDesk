@@ -36,7 +36,7 @@
   <dt>This year</dt><dd>{{ t.period }} <span class="muted small">· {{ t.get_kind_display }}</span></dd>
   <dt>Payroll month</dt><dd>{{ t.intake_month|date:"F Y" }}</dd>
   <dt>Premium</dt><dd>{{ t.premium|money|default:"—" }}{% if t.status == 'paid' %} <span class="muted small">(head office's)</span>{% endif %}</dd>
-  <dt>Commission rate</dt><dd>{{ t.commission_rate|pct|default:"—" }}</dd>
+  {% if not acting_for %}<dt>Commission rate</dt><dd>{{ t.commission_rate|pct|default:"—" }}</dd>{% endif %}
   {% if t.renewal_of %}<dt>Renews</dt><dd><a href="{% url 'policy_detail' policy.pk %}?year={{ t.renewal_of.pk }}">{{ t.renewal_of.years }}</a></dd>{% endif %}
   {% if t.paid_statement %}<dt>Settled on</dt><dd>{% if is_accounting %}<a href="{% url 'payroll_month' t.paid_statement.pk %}">{{ t.paid_statement.label }} payroll</a>{% else %}{{ t.paid_statement.label }} payroll{% endif %}</dd>{% endif %}
   {% if t.notes %}<dt>Notes</dt><dd>{{ t.notes|linebreaksbr }}</dd>{% endif %}

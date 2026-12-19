@@ -1,0 +1,14 @@
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}PCH queue{% endblock %}
+{% block content %}
+<h1>PCH queue{% if red %} <span class="urg urg-red"><i></i>{{ red }} urgent</span>{% endif %}</h1>
+<p class="jump"><a href="?{% if not mine %}mine=1{% endif %}">{% if mine %}Show everyone's work{% else %}Show only what I'm processing{% endif %}</a></p>
+<section class="queue" id="changes">
+<h3>Waiting to be picked up ({{ changes.waiting|length }})</h3>
+{% include 'desk/_queue_table.html' with rows=changes.waiting stage='waiting' pch=1 %}
+<h3>Processing ({{ changes.processing|length }}){% if mine %} <span class="muted small" style="font-weight:400">· only yours</span>{% endif %}</h3>
+{% include 'desk/_queue_table.html' with rows=changes.processing stage='processing' pch=1 %}
+<h3>Done in the last 7 days ({{ changes.done|length }})</h3>
+{% include 'desk/_queue_table.html' with rows=changes.done stage='done' pch=1 %}
+</section>
+{% endblock %}

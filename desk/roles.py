@@ -8,7 +8,10 @@ Accounting  : runs payroll with the separate payroll tool: downloads the policie
               at (not change) any policy.
 Brokers     : add policies for themselves; see only their own policies, pending items and statements.
 
-Owners, office staff and accounting are Django groups. A broker is a user linked to a Broker record."""
+Owners, office staff and accounting are Django groups. A broker is a user linked to a Broker record.
+
+Authorized users: a login added to someone's profile can switch to working as them. While they do, they get only that
+person's broker view (never owner, office or accounting), without statements or pay. See middleware.py."""
 from functools import wraps
 
 from django.core.exceptions import PermissionDenied
@@ -17,7 +20,19 @@ from django.db.models import Q
 OWNERS, STAFF, ACCOUNTING = 'Owners', 'Office staff', 'Accounting'
 
 
+def acting_for(user):
+    """The person this login is working as right now, or None."""
+    return getattr(user, '_acting_for', None)
+
+
+def who(user):
+    """Whose profile this request works in: the person switched to, else the login itself."""
+    return acting_for(user) or user
+
+
 def _in(user, group):
+    if acting_for(user) is not None:          # working as someone else: broker view only
+        return False
     return user.is_authenticated and (user.is_superuser or user.groups.filter(name=group).exists())
 
 
@@ -59,14 +74,21 @@ def sees_all_policies(user):
 
 
 def broker_of(user):
-    return getattr(user, 'broker', None) if user.is_authenticated else None
+    if not user.is_authenticated:
+        return None
+    return getattr(who(user), 'broker', None)
+
+
+def sees_statements(user):
+    """Statements and pay are personal: not shown while working as someone else."""
+    return broker_of(user) is not None and acting_for(user) is None
 
 
 def my_terms_q(user, prefix=''):
     """Policy years that are this person's: they are the account exec or the account rep."""
     if not user.is_authenticated:
         return Q(pk__in=[])
-    q = Q(**{prefix + 'account_rep': user})
+    q = Q(**{prefix + 'account_rep': who(user)})
     b = broker_of(user)
     if b is not None:
         q |= Q(**{prefix + 'broker': b})
@@ -77,7 +99,7 @@ def writes_policy(user, term):
     """Is this person the account exec or the account rep on this policy year?"""
     b = broker_of(user)
     return ((b is not None and term.broker_id == b.id)
-            or (term.account_rep_id is not None and term.account_rep_id == user.id))
+            or (term.account_rep_id is not None and term.account_rep_id == who(user).id))
 
 
 def require(check):
@@ -98,6 +120,7 @@ owner_required = require(is_owner)
 office_required = require(is_office)
 accounting_required = require(is_accounting)
 member_required = require(lambda u: sees_all_policies(u) or broker_of(u) is not None)
+home_required = require(lambda u: sees_all_policies(u) or broker_of(u) is not None or bool(switch_profiles(u)))
 
 
 def visible_terms(user, qs):
@@ -121,6 +144,34 @@ def role_of(user):
 ROLE_NAMES = {'owner': 'Owner', 'staff': 'Office staff', 'accounting': 'Accounting', 'broker': 'Broker', '': 'No access'}
 
 
+def role_names(user):
+    """Every role a login holds, for the People page."""
+    names = []
+    if user.is_superuser:
+        names.append('Administrator')
+    groups = {g.name for g in user.groups.all()}
+    names += [label for group, label in ((OWNERS, 'Owner'), (STAFF, 'Office staff'), (ACCOUNTING, 'Accounting'))
+              if group in groups]
+    if getattr(user, 'broker', None) is not None:
+        names.append('Broker')
+    return names or ['No access']
+
+
+def user_roles(user):
+    """The role codes a login holds as groups: 'owner', 'staff', 'accounting'."""
+    groups = {g.name for g in user.groups.all()}
+    return [code for code, group in (('owner', OWNERS), ('staff', STAFF), ('accounting', ACCOUNTING)) if group in groups]
+
+
+def switch_profiles(user):
+    """Profiles this login may work as (people with a broker profile who added them as an authorized user)."""
+    from .models import AuthorizedUser
+    if not user.is_authenticated:
+        return []
+    return [a.profile for a in AuthorizedUser.objects.filter(user=user, profile__is_active=True, profile__broker__isnull=False)
+            .select_related('profile__broker').order_by('profile__first_name', 'profile__username')]
+
+
 def role_context(request):
     u = request.user
     if not u.is_authenticated:
@@ -128,4 +179,5 @@ def role_context(request):
     return {'is_owner': is_owner(u), 'is_office': is_office(u), 'is_accounting': is_accounting(u),
             'sees_all': sees_all_policies(u), 'my_broker': broker_of(u), 'is_staff_only': is_staff_only(u),
             'can_add_policy': can_add_policy(u), 'does_renewals': does_renewals(u),
-            'can_list_policies': lists_all_policies(u) or broker_of(u) is not None}
+            'can_list_policies': lists_all_policies(u) or broker_of(u) is not None,
+            'sees_statements': sees_statements(u), 'acting_for': acting_for(u), 'switch_to': switch_profiles(u)}

@@ -129,30 +129,31 @@ class RateForm(forms.ModelForm):
         widgets = {'effective_from': DateInput}
 
 
-class RoleForm(forms.Form):
+ROLE_CHOICES = [('owner', 'Owner'), ('staff', 'Office staff'), ('accounting', 'Accounting')]
+
+
+class PersonForm(forms.Form):
+    """Everything about a login: name, email, every role they hold and the broker they are (if any)."""
     full_name = forms.CharField(max_length=150, required=False, label='Name')
-    role = forms.ChoiceField(choices=[('broker', 'Broker'), ('staff', 'Office staff'), ('accounting', 'Accounting'), ('owner', 'Owner')])
-    broker = forms.ModelChoiceField(queryset=Broker.objects.exclude(role=Broker.HOUSE), required=False,
-                                    label='Linked broker',
-                                    help_text='Which broker this person is. Required for a broker; optional for owners and '
-                                              'staff who also sell (it gives them "My statements").')
-
-    def clean(self):
-        c = super().clean()
-        if c.get('role') == 'broker' and not c.get('broker'):
-            self.add_error('broker', 'Pick the broker this login belongs to.')
-        return c
-
-
-class InviteForm(forms.Form):
     email = forms.EmailField()
-    full_name = forms.CharField(max_length=150, required=False, label='Name')
-    role = forms.ChoiceField(choices=[('broker', 'Broker'), ('staff', 'Office staff'), ('accounting', 'Accounting'), ('owner', 'Owner')])
+    roles = forms.MultipleChoiceField(choices=ROLE_CHOICES, required=False, widget=forms.CheckboxSelectMultiple,
+                                      label='Roles')
     broker = forms.ModelChoiceField(queryset=Broker.objects.exclude(role=Broker.HOUSE), required=False,
-                                    help_text='For a broker login: which broker they are')
+                                    label='Broker')
 
-    def clean(self):
-        c = super().clean()
-        if c.get('role') == 'broker' and not c.get('broker'):
-            self.add_error('broker', 'Pick the broker this login belongs to.')
-        return c
+    def __init__(self, *a, person=None, **kw):
+        super().__init__(*a, **kw)
+        self.person = person
+
+    def clean_email(self):
+        e = self.cleaned_data['email'].strip().lower()
+        others = get_user_model().objects.filter(username__iexact=e)
+        if self.person is not None:
+            others = others.exclude(pk=self.person.pk)
+        if others.exists():
+            raise forms.ValidationError('Someone else already signs in with this email.')
+        return e
+
+
+class InviteForm(PersonForm):
+    pass

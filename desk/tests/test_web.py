@@ -37,7 +37,7 @@ class RoleTests(TestCase):
     def test_every_page_loads_for_the_owner(self):
         t = self.w['terms']['bob_nov']
         for name, args in [('home', ()), ('policy_list', ()), ('intake_new', ()), ('policy_detail', (t.policy_id,)), ('client_detail', (t.policy.client_id,)),
-                           ('term_edit', (t.pk,)), ('upload_queue', ()), ('renewals', ()), ('payroll_totals', ()),
+                           ('term_edit', (t.pk,)), ('upload_queue', ()), ('pch_queue', ()), ('renewals', ()), ('payroll_totals', ()),
                            ('broker_list', ()), ('broker_edit', (self.w['bob'].pk,)),
                            ('broker_new', ()), ('people', ()), ('audit_log', ()), ('my_statements', ())]:
             r = self.get(self.owner, name, *args)
@@ -60,6 +60,7 @@ class RoleTests(TestCase):
         self.assertEqual(self.client.get(reverse('term_detail', args=[hana_nov.pk]), follow=True).status_code, 403)
         self.assertEqual(self.client.get(reverse('payroll')).status_code, 403)
         self.assertEqual(self.client.get(reverse('upload_queue')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('pch_queue')).status_code, 403)
 
     # ---------------------------------------------------------------- payroll: export and upload
 
@@ -191,7 +192,7 @@ class RoleTests(TestCase):
     def test_make_someone_accounting(self):
         from desk.roles import is_accounting, role_of
         self.client.force_login(self.owner)
-        self.client.post(reverse('person_role', args=[self.staff.pk]), dict(role='accounting'))
+        self.client.post(reverse('person_role', args=[self.staff.pk]), dict(email='staff@x.com', roles=['accounting']))
         self.staff.refresh_from_db()
         self.assertEqual(role_of(self.staff), 'accounting')
         self.assertTrue(is_accounting(self.staff))
@@ -247,7 +248,7 @@ class RoleTests(TestCase):
         self.assertEqual(self.client.post(reverse('change_action', args=[c.pk, 'pickup'])).status_code, 403)
         # staff see it in the queue marked PCH, pick it up, finish it
         self.client.force_login(self.staff)
-        q = self.client.get(reverse('upload_queue'))
+        q = self.client.get(reverse('pch_queue'))
         self.assertContains(q, 'PCH')
         self.assertContains(q, 'Add a driver')
         self.client.post(reverse('change_action', args=[c.pk, 'pickup']))
@@ -291,7 +292,8 @@ class RoleTests(TestCase):
         PolicyChange.objects.create(policy=t.policy, term=t, broker=self.w['bob'], request='in progress',
                                     status='processing', requested_by=None)
         self.client.force_login(self.staff)
-        for url in (reverse('upload_queue'), reverse('upload_queue') + '?mine=1', reverse('policy_detail', args=[t.policy_id]),
+        for url in (reverse('upload_queue'), reverse('upload_queue') + '?mine=1', reverse('pch_queue'), reverse('pch_queue') + '?mine=1',
+                    reverse('policy_detail', args=[t.policy_id]),
                     reverse('home')):
             self.assertEqual(self.client.get(url).status_code, 200, url)
         self.client.force_login(self.bob)
@@ -311,7 +313,7 @@ class RoleTests(TestCase):
         page = self.client.get(reverse('term_detail', args=[c.term_id]), follow=True).content.decode()
         self.assertIn('urg-red', page)
         self.client.force_login(self.staff)
-        self.assertContains(self.client.get(reverse('upload_queue')), 'urg urg-red')
+        self.assertContains(self.client.get(reverse('pch_queue')), 'urg urg-red')
 
     def test_pch_needs_a_valid_urgency(self):
         from desk.models import PolicyChange
@@ -331,9 +333,11 @@ class RoleTests(TestCase):
         old = timezone.now() - dt.timedelta(days=3)          # the oldest is green: urgency still wins
         PolicyChange.objects.filter(pk=g.pk).update(requested_at=old)
         self.client.force_login(self.staff)
-        ctx = self.client.get(reverse('upload_queue')).context
+        ctx = self.client.get(reverse('pch_queue')).context
         self.assertEqual([row['o'].urgency for row in ctx['changes']['waiting']], ['red', 'yellow', 'green'])
-        self.assertTrue(all(row['kind'] == 'term' for row in ctx['uploads']['waiting']))   # the two queues are separate
+        up = self.client.get(reverse('upload_queue')).context                              # the two queues are separate pages
+        self.assertTrue(all(row['kind'] == 'term' for row in up['uploads']['waiting']))
+        self.assertNotIn('red one', self.client.get(reverse('upload_queue')).content.decode())
 
     def test_change_urgency_later(self):
         from desk.models import AuditEvent
@@ -438,33 +442,33 @@ class RoleTests(TestCase):
         self.client.force_login(self.owner)
         url = reverse('person_role', args=[self.bob.pk])
         self.assertEqual(self.client.get(url).status_code, 200)
-        self.client.post(url, dict(role='staff', broker=self.w['bob'].pk))
+        self.client.post(url, dict(email='bob@x.com', roles=['staff'], broker=self.w['bob'].pk))
         self.bob.refresh_from_db()
         self.assertEqual(role_of(self.bob), 'staff')
         self.assertTrue(is_office(self.bob))
         self.assertEqual(self.bob.broker, self.w['bob'])          # still linked, so "My statements" keeps working
-        e = AuditEvent.objects.get(action='Changed role')
-        self.assertIn(['Role', 'Broker', 'Office staff'], e.changes)
-        self.client.post(url, dict(role='broker', broker=self.w['bob'].pk))
+        e = AuditEvent.objects.get(action='Changed person')
+        self.assertIn(['Roles', 'Broker', 'Office staff, Broker'], e.changes)
+        self.client.post(url, dict(email='bob@x.com', roles=[], broker=self.w['bob'].pk))
         self.bob.refresh_from_db()
         self.assertEqual(role_of(self.bob), 'broker')
         self.client.force_login(self.bob)                          # takes effect straight away
         self.assertEqual(self.client.get(reverse('upload_queue')).status_code, 403)
 
-    def test_broker_role_needs_a_linked_broker(self):
+    def test_removing_every_role_leaves_no_access(self):
         from desk.roles import role_of
         self.client.force_login(self.owner)
-        self.client.post(reverse('person_role', args=[self.staff.pk]), dict(role='broker'))
+        self.client.post(reverse('person_role', args=[self.staff.pk]), dict(email='staff@x.com', roles=[]))
         self.staff.refresh_from_db()
-        self.assertEqual(role_of(self.staff), 'staff')
+        self.assertEqual(role_of(self.staff), '')
 
     def test_only_owners_change_roles_and_not_their_own(self):
         for who in (self.staff, self.bob):
             self.client.force_login(who)
-            self.assertEqual(self.client.post(reverse('person_role', args=[self.hana.pk]), dict(role='owner')).status_code, 403)
+            self.assertEqual(self.client.post(reverse('person_role', args=[self.hana.pk]), dict(email='hana@x.com', roles=['owner'])).status_code, 403)
         from desk.roles import role_of
         self.client.force_login(self.owner)
-        self.client.post(reverse('person_role', args=[self.owner.pk]), dict(role='staff'))
+        self.client.post(reverse('person_role', args=[self.owner.pk]), dict(email='owner@x.com', roles=['staff']))
         self.owner.refresh_from_db()
         self.assertEqual(role_of(self.owner), 'owner')
 
@@ -474,7 +478,7 @@ class RoleTests(TestCase):
         second = User.objects.create_user('o2@x.test', 'o2@x.test', 'pw-123456789')
         second.groups.add(self.owner.groups.get(name='Owners'))
         self.client.force_login(second)
-        self.client.post(reverse('person_role', args=[self.owner.pk]), dict(role='staff'))   # fine: second owner remains
+        self.client.post(reverse('person_role', args=[self.owner.pk]), dict(email='owner@x.com', roles=['staff']))   # fine: second owner remains
         self.owner.refresh_from_db()
         self.assertEqual(role_of(self.owner), 'staff')
 
@@ -484,7 +488,7 @@ class RoleTests(TestCase):
         self.client.force_login(self.owner)
         html = self.client.get(reverse('people')).content.decode()
         self.assertIn('No access', html)
-        self.assertIn('Change role', html)
+        self.assertIn('Edit', html)
 
     def test_broker_cannot_submit_for_someone_else(self):
         self.client.force_login(self.bob)
@@ -660,6 +664,7 @@ class RoleTests(TestCase):
         home = self.client.get(reverse('home'))
         nav = home.content.decode().split('<nav')[1].split('</nav>')[0]
         self.assertIn(reverse('upload_queue'), nav)
+        self.assertIn(reverse('pch_queue'), nav)
         for name in ('policy_list', 'intake_new', 'renewals'):
             self.assertNotIn(reverse(name), nav, name)
             self.assertEqual(self.client.get(reverse(name)).status_code, 403, name)

@@ -1,13 +1,30 @@
-{% extends 'desk/base.html' %}
-{% block title %}Change role{% endblock %}
+{% extends 'desk/base.html' %}{% load desk_tags %}
+{% block title %}{{ person.get_full_name|default:person.username }}{% endblock %}
 {% block content %}
 <p class="small"><a href="{% url 'people' %}">← People</a></p>
 <h1>{{ person.get_full_name|default:person.username }}</h1>
-<p class="sub">Now: <b>{{ current }}</b>{% if person.broker %} · linked to broker {{ person.broker }}{% endif %}</p>
+<p class="sub">{% for r in roles %}<span class="pill {% if r == 'No access' %}pill-muted{% else %}pill-role{% endif %}">{{ r }}</span> {% endfor %}{% if not person.is_active %}<span class="pill pill-muted">Archived</span>{% endif %}</p>
 <div class="row">
 <form method="post" class="card form grow" style="max-width:520px">{% csrf_token %}
 {% include 'desk/_form.html' with form=form %}
-<button class="btn">Save role</button> <a href="{% url 'people' %}" class="btn ghost">Cancel</a></form>
+<button class="btn">Save</button> <a href="{% url 'people' %}" class="btn ghost">Cancel</a></form>
+{% if manageable %}<div class="card" style="min-width:240px">
+<form method="post" action="{% url 'person_disable' person.pk %}">{% csrf_token %}<button class="btn ghost">{% if person.is_active %}Archive{% else %}Restore{% endif %}</button></form>
+<form method="post" action="{% url 'person_delete' person.pk %}" style="margin-top:10px" onsubmit="return confirm('Delete {{ person.username|escapejs }} for good?')">{% csrf_token %}<button class="btn danger">Delete</button></form>
+</div>{% endif %}
 </div>
-{% if events %}<h2>History for this person</h2>{% include 'desk/_history.html' with events=events %}{% endif %}
+{% if person.broker %}<h2>Authorized users</h2>
+<div class="tablecard" style="max-width:760px"><table><thead><tr><th>Name</th><th>Email</th><th>Added</th><th></th></tr></thead><tbody>
+{% for a in auths %}<tr><td>{{ a.user|who }}</td><td>{{ a.user.username }}</td><td class="nowrap">{{ a.added_at|date:"M j, Y" }}</td>
+<td class="nowrap"><form method="post" action="{% url 'person_auth_remove' person.pk a.pk %}" class="inline">{% csrf_token %}<button class="btn small ghost">Remove</button></form></td></tr>
+{% empty %}<tr><td colspan="4" class="empty">None</td></tr>{% endfor %}
+</tbody></table></div>
+{% if candidates %}<form method="post" action="{% url 'person_auth_add' person.pk %}" class="card form row" style="max-width:760px;align-items:flex-end;gap:10px">{% csrf_token %}
+<div class="field grow" style="margin:0"><label for="auth-user">Add an authorized user</label><select name="user" id="auth-user" required>
+<option value="">---------</option>{% for c in candidates %}<option value="{{ c.pk }}">{{ c|who }} · {{ c.username }}</option>{% endfor %}</select></div>
+<button class="btn">Add</button></form>{% endif %}
+{% endif %}
+{% if works_as %}<h2>Can work as</h2>
+<p>{% for a in works_as %}<a href="{% url 'person_role' a.profile.pk %}">{{ a.profile|who }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+{% if events %}<h2>History</h2>{% include 'desk/_history.html' with events=events %}{% endif %}
 {% endblock %}

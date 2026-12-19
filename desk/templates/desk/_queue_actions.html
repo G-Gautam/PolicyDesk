@@ -9,10 +9,10 @@
   {% endif %}
 {% endwith %}{% else %}{% with c=r.o %}
   {% if c.status == 'submitted' %}
-    <form method="post" action="{% url 'change_action' c.pk 'pickup' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><button class="btn small">Pick up</button></form>
+    <form method="post" action="{% url 'change_action' c.pk 'pickup' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'pch_queue' %}"><button class="btn small">Pick up</button></form>
   {% elif c.status == 'processing' %}
-    <form method="post" action="{% url 'change_action' c.pk 'done' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><input name="outcome" placeholder="Note (optional)" size="16"><button class="btn small">Done</button></form>
-    <form method="post" action="{% url 'change_action' c.pk 'release' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'upload_queue' %}"><button class="btn small ghost">Put back</button></form>
+    <form method="post" action="{% url 'change_action' c.pk 'done' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'pch_queue' %}"><input name="outcome" placeholder="Note (optional)" size="16"><button class="btn small">Done</button></form>
+    <form method="post" action="{% url 'change_action' c.pk 'release' %}">{% csrf_token %}<input type="hidden" name="next" value="{% url 'pch_queue' %}"><button class="btn small ghost">Put back</button></form>
   {% endif %}
 {% endwith %}{% endif %}
 </div>

@@ -18,7 +18,7 @@ from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
 
 from desk import payroll_io
-from desk.models import (AuditEvent, default_rep, Broker, BrokerStatement, Client, Insurer, Policy, PolicyChange, PolicyTerm, Rate,
+from desk.models import (AuditEvent, AuthorizedUser, default_rep, Broker, BrokerStatement, Client, Insurer, Policy, PolicyChange, PolicyTerm, Rate,
                          Statement, audit, month_start)
 from desk.roles import ACCOUNTING, OWNERS, STAFF
 
@@ -133,6 +133,7 @@ class Command(BaseCommand):
         deepa.groups.add(Group.objects.get(name=ACCOUNTING))
         brokers['Rita Rao'].parent = brokers['Olivia Owner']
         brokers['Rita Rao'].save()
+        AuthorizedUser.objects.create(profile=brokers['Bob Broker'].user, user=User.objects.get(email='staff@demo.test'))
         self.drep = default_rep()
 
     # ---------------------------------------------------------------- policies

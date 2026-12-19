@@ -13,17 +13,19 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from django.contrib.auth.decorators import login_required
 
 from . import payroll_io, services
 from .forms import (BrokerForm, ChangeRequestForm, IntakeForm, InviteForm, PayrollUploadForm, PolicyEditForm,
-                    PolicyNumberForm, RateForm, RoleForm, TermEditForm, UrgencyForm)
+                    PersonForm, PolicyNumberForm, RateForm, TermEditForm, UrgencyForm)
 from .history import form_changes, pct
 from .invites import send_invite
-from .models import (AuditEvent, Broker, BrokerStatement, Client, Insurer, Policy, PolicyChange, PolicyTerm,
+from .models import (AuditEvent, AuthorizedUser, Broker, BrokerStatement, Client, Insurer, Policy, PolicyChange, PolicyTerm,
                      Statement, audit, display_name, exec_and_rep, month_start)
 from .roles import (ACCOUNTING, OWNERS, STAFF, accounting_required, broker_of, can_add_policy, does_renewals,
-                    is_accounting, is_office, is_owner, is_staff_only, lists_all_policies, member_required,
-                    office_required, owner_required, require, sees_all_policies, my_terms_q, writes_policy)
+                    is_accounting, is_office, is_owner, is_staff_only, lists_all_policies, member_required, home_required,
+                    office_required, owner_required, require, sees_all_policies, sees_statements, my_terms_q, writes_policy)
+from .roles import who as _who
 
 
 def _month(s, default=None):
@@ -63,7 +65,7 @@ def _writer_of(t):
 
 def _my_changes_q(user):
     me = broker_of(user)
-    q = Q(term__account_rep=user) | Q(requested_by=user)
+    q = Q(term__account_rep=_who(user)) | Q(requested_by=_who(user))
     return q | Q(broker=me) if me is not None else q
 
 
@@ -91,7 +93,7 @@ def _no_access(request, what='policy'):
 
 # ------------------------------------------------------------------ home
 
-@member_required
+@home_required
 def home(request):
     today = timezone.localdate()
     this_month = today.replace(day=1)
@@ -142,7 +144,7 @@ def home(request):
                                             .select_related('policy__client', 'policy__insurer', 'done_by').order_by('done_at')),
                    my_recent=mine.select_related('policy__client', 'policy__insurer').order_by('-intake_month', '-id')[:8],
                    my_statement=BrokerStatement.objects.filter(broker=me, statement__status=Statement.APPROVED)
-                   .select_related('statement').order_by('-statement__month').first())
+                   .select_related('statement').order_by('-statement__month').first() if sees_statements(request.user) else None)
     if me:
         ctx['my_followup_n'] = len(ctx['my_followups']) + len(ctx['my_change_followups'])
     return render(request, 'desk/home.html', ctx)
@@ -445,7 +447,8 @@ def change_new(request, pk):
 def _change_mine(request, c):
     if c.broker_id is not None and c.broker_id == getattr(broker_of(request.user), 'id', None):
         return True
-    return c.requested_by_id == request.user.id or (c.term_id is not None and c.term.account_rep_id == request.user.id)
+    me = _who(request.user)
+    return c.requested_by_id == me.id or (c.term_id is not None and c.term.account_rep_id == me.id)
 
 
 @require_POST
@@ -537,39 +540,52 @@ def term_edit(request, pk):
 
 # ------------------------------------------------------------------ office queues
 
+def _queue_rows(terms, changes, key_t, key_c):
+    """Red PCH requests first, then yellow, then everything else; oldest first within each."""
+    out = [dict(kind='term', o=o, since=getattr(o, key_t), rank=2) for o in terms] + \
+          [dict(kind='change', o=o, since=getattr(o, key_c), rank=o.urgency_rank) for o in changes]
+    return sorted(out, key=lambda r: (r['rank'], r['since'] or timezone.now()))
+
+
+def _newest_first(rows):
+    return sorted(rows, key=lambda r: r['since'] or timezone.now(), reverse=True)
+
+
 @office_required
 def upload_queue(request):
-    """Two queues on one page: new policies to upload, and policy changes (PCH). Each goes Waiting -> Processing ->
-    done."""
+    """New policies to upload: Waiting -> Processing -> Uploaded."""
     sel = ('policy__client', 'policy__insurer', 'broker', 'picked_by', 'account_rep')
+    week = timezone.now() - dt.timedelta(days=7)
+    mine = request.GET.get('mine') == '1'
+    none_c = PolicyChange.objects.none()
+    pt = PolicyTerm.objects.filter(status=PolicyTerm.PROCESSING).select_related(*sel)
+    if mine:
+        pt = pt.filter(picked_by=request.user)
+    uploads = dict(
+        waiting=_queue_rows(PolicyTerm.objects.filter(status=PolicyTerm.SUBMITTED).select_related(*sel), none_c, 'submitted_at', 'requested_at'),
+        processing=_queue_rows(pt, none_c, 'picked_at', 'picked_at'),
+        done=_newest_first(_queue_rows(PolicyTerm.objects.filter(status__in=PolicyTerm.UPLOADED_STAGES, uploaded_at__gte=week)
+                                       .select_related(*sel), none_c, 'uploaded_at', 'done_at')))
+    return render(request, 'desk/queue.html', dict(uploads=uploads, mine=mine))
+
+
+@office_required
+def pch_queue(request):
+    """Policy changes (PCH): Waiting -> Processing -> Done. Red first, then yellow, then the rest."""
     csel = ('policy__client', 'policy__insurer', 'broker', 'picked_by', 'requested_by', 'term__broker', 'term__account_rep')
     week = timezone.now() - dt.timedelta(days=7)
     mine = request.GET.get('mine') == '1'
-
-    def rows(terms, changes, key_t, key_c):
-        """Red PCH requests first, then yellow, then everything else; oldest first within each."""
-        out = [dict(kind='term', o=o, since=getattr(o, key_t), rank=2) for o in terms] + \
-              [dict(kind='change', o=o, since=getattr(o, key_c), rank=o.urgency_rank) for o in changes]
-        return sorted(out, key=lambda r: (r['rank'], r['since'] or timezone.now()))
-
-    none_t, none_c = PolicyTerm.objects.none(), PolicyChange.objects.none()
-    pt = PolicyTerm.objects.filter(status=PolicyTerm.PROCESSING).select_related(*sel)
+    none_t = PolicyTerm.objects.none()
     pc = PolicyChange.objects.filter(status=PolicyChange.PROCESSING).select_related(*csel)
     if mine:
-        pt, pc = pt.filter(picked_by=request.user), pc.filter(picked_by=request.user)
-    newest_first = lambda rs: sorted(rs, key=lambda r: r['since'] or timezone.now(), reverse=True)
-    uploads = dict(
-        waiting=rows(PolicyTerm.objects.filter(status=PolicyTerm.SUBMITTED).select_related(*sel), none_c, 'submitted_at', 'requested_at'),
-        processing=rows(pt, none_c, 'picked_at', 'picked_at'),
-        done=newest_first(rows(PolicyTerm.objects.filter(status__in=PolicyTerm.UPLOADED_STAGES, uploaded_at__gte=week)
-                               .select_related(*sel), none_c, 'uploaded_at', 'done_at')))
+        pc = pc.filter(picked_by=request.user)
     changes = dict(
-        waiting=rows(none_t, PolicyChange.objects.filter(status=PolicyChange.SUBMITTED).select_related(*csel), 'submitted_at', 'requested_at'),
-        processing=rows(none_t, pc, 'picked_at', 'picked_at'),
-        done=newest_first(rows(none_t, PolicyChange.objects.filter(status__in=PolicyChange.OFFICE_DONE, done_at__gte=week)
-                               .select_related(*csel), 'uploaded_at', 'done_at')))
+        waiting=_queue_rows(none_t, PolicyChange.objects.filter(status=PolicyChange.SUBMITTED).select_related(*csel), 'submitted_at', 'requested_at'),
+        processing=_queue_rows(none_t, pc, 'picked_at', 'picked_at'),
+        done=_newest_first(_queue_rows(none_t, PolicyChange.objects.filter(status__in=PolicyChange.OFFICE_DONE, done_at__gte=week)
+                                       .select_related(*csel), 'uploaded_at', 'done_at')))
     red = sum(1 for r in changes['waiting'] + changes['processing'] if r['o'].urgency == PolicyChange.RED)
-    return render(request, 'desk/queue.html', dict(uploads=uploads, changes=changes, mine=mine, red=red))
+    return render(request, 'desk/pch_queue.html', dict(changes=changes, mine=mine, red=red))
 
 
 @require(does_renewals)
@@ -579,12 +595,12 @@ def renewals(request):
     m = _month(request.GET.get('month'), services.add_months(today, 1))
     who = None if is_owner(request.user) else broker_of(request.user)
     if request.method == 'POST':
-        made = services.create_expected_renewals(m, request.user, broker=who, rep=request.user if who is not None else None)
+        made = services.create_expected_renewals(m, request.user, broker=who, rep=_who(request.user) if who is not None else None)
         messages.success(request, '%d renewals added as expected for %s.' % (len(made), m.strftime('%B %Y')))
         return redirect(reverse('renewals') + '?month=' + m.strftime('%Y-%m'))
     expected = (PolicyTerm.objects.filter(status=PolicyTerm.EXPECTED, intake_month=m)
                 .select_related('policy__client', 'policy__insurer', 'broker', 'account_rep__broker').order_by('term_start'))
-    due = services.renewals_due(m, broker=who, user=request.user if who is not None else None)
+    due = services.renewals_due(m, broker=who, user=_who(request.user) if who is not None else None)
     if who is not None:
         expected = expected.filter(my_terms_q(request.user))
     return render(request, 'desk/renewals.html', dict(
@@ -675,7 +691,7 @@ def payroll_totals(request):
 def _can_see_statement(user, bs):
     if is_accounting(user):
         return True
-    return bs.broker == broker_of(user) and bs.statement.is_approved
+    return sees_statements(user) and bs.broker == broker_of(user) and bs.statement.is_approved
 
 
 @member_required
@@ -690,7 +706,7 @@ def broker_statement_pdf(request, pk):
 @member_required
 def my_statements(request):
     me = broker_of(request.user)
-    if not me:
+    if not me or not sees_statements(request.user):
         raise Http404
     rows = BrokerStatement.objects.filter(broker=me, statement__status=Statement.APPROVED).select_related('statement').order_by('-statement__month')
     return render(request, 'desk/my_statements.html', dict(rows=rows, me=me))
@@ -751,81 +767,107 @@ def broker_edit(request, pk=None):
         n_terms=b.terms.count() if b else 0))
 
 
+def _apply_roles(u, roles):
+    groups = {code: Group.objects.get_or_create(name=name)[0]
+              for code, name in (('owner', OWNERS), ('staff', STAFF), ('accounting', ACCOUNTING))}
+    u.groups.remove(*groups.values())
+    u.groups.add(*[groups[r] for r in roles])
+
+
+def _can_manage(request, u):
+    """Owners manage everyone but administrators; administrators manage everyone. Nobody manages themselves here."""
+    return u != request.user and (request.user.is_superuser or not u.is_superuser)
+
+
+def _would_leave_no_owner(u):
+    """True if `u` is the only active owner (administrators count as owners)."""
+    from .roles import is_owner
+    return is_owner(u) and u.is_active and _owner_count() <= 1
+
+
 @owner_required
 def people(request):
     form = InviteForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
         c = form.cleaned_data
-        email = c['email'].lower()
+        email = c['email']
         u, made = User.objects.get_or_create(username=email, defaults=dict(email=email))
         if made:
             u.set_unusable_password()
             u.save()
-        if c['role'] == 'owner':
-            u.groups.add(Group.objects.get_or_create(name=OWNERS)[0])
-        if c['role'] == 'staff':
-            u.groups.add(Group.objects.get_or_create(name=STAFF)[0])
-        if c['role'] == 'accounting':
-            u.groups.add(Group.objects.get_or_create(name=ACCOUNTING)[0])
         _set_name(u, c['full_name'])
+        _apply_roles(u, c['roles'])
         if c['broker']:
             _link_broker(u, c['broker'], email=email)
         link = send_invite(u, request.build_absolute_uri('/'))
-        audit(request.user, 'Invited user', u, detail='%s as %s%s' % (email, dict(form.fields['role'].choices).get(c['role'], c['role']),
-                                                              ' · linked to broker %s' % c['broker'] if c['broker'] else ''))
+        from .roles import role_names
+        audit(request.user, 'Invited user', u, detail='%s · %s%s' % (email, ', '.join(role_names(u)),
+                                                                  ' · broker %s' % c['broker'] if c['broker'] else ''))
         messages.success(request, 'Invited %s. If the email doesn\'t arrive, send them this link: %s' % (email, link))
         return redirect('people')
-    from .roles import ROLE_NAMES, role_of
-    users = list(User.objects.prefetch_related('groups').select_related('broker').order_by('username'))
+    from .roles import role_names
+    users = list(User.objects.prefetch_related('groups').select_related('broker').order_by('first_name', 'last_name', 'username'))
+    auth_names = {}
+    for a in AuthorizedUser.objects.select_related('user'):
+        auth_names.setdefault(a.profile_id, []).append(display_name(a.user))
     for u in users:
-        u.role_name = 'Administrator' if u.is_superuser else ROLE_NAMES[role_of(u)]
-    return render(request, 'desk/people.html', dict(form=form, users=users))
+        u.role_list = role_names(u)
+        u.manageable = _can_manage(request, u)
+        u.auth_names = sorted(auth_names.get(u.pk, []))
+    return render(request, 'desk/people.html', dict(form=form, users=[u for u in users if u.is_active],
+                                                    archived=[u for u in users if not u.is_active]))
 
 
 @owner_required
 def person_role(request, pk):
-    """Change what an existing login can do: owner, office staff or broker, and which broker they are."""
-    from .roles import ROLE_NAMES, role_of
-    u = get_object_or_404(User.objects.select_related('broker'), pk=pk)
-    if u == request.user or u.is_superuser:
-        messages.error(request, "You can't change your own role or an administrator's here." if u == request.user
-                       else "Administrators always have full access; their role can't be changed here.")
-        return redirect('people')
-    current = role_of(u)
-    form = RoleForm(request.POST or None, initial={'role': current or 'broker', 'broker': getattr(u, 'broker', None),
-                                                   'full_name': u.get_full_name()})
+    """Edit a person: name, email, every role they hold and the broker they are."""
+    from .roles import role_names, user_roles
+    u = get_object_or_404(User.objects.select_related('broker').prefetch_related('groups'), pk=pk)
+    is_self = u == request.user
+    if not is_self and not _can_manage(request, u):
+        raise PermissionDenied
+    form = PersonForm(request.POST or None, person=u, initial={
+        'full_name': u.get_full_name(), 'email': u.email or u.username, 'roles': user_roles(u),
+        'broker': getattr(u, 'broker', None)})
+    if is_self or u.is_superuser:                   # your own roles, and an administrator's, aren't changed here
+        form.fields['roles'].disabled = True
+        form.fields['broker'].disabled = True
     if request.method == 'POST' and form.is_valid():
-        role, broker = form.cleaned_data['role'], form.cleaned_data['broker']
-        old_name = u.get_full_name()
-        if current == 'owner' and role != 'owner' and _owner_count() <= 1:
+        c = form.cleaned_data
+        from .roles import is_owner
+        if is_owner(u) and 'owner' not in c['roles'] and not u.is_superuser and _owner_count() <= 1:
             messages.error(request, 'This is the only owner. Make someone else an owner first.')
             return redirect('person_role', u.pk)
-        old_broker = str(getattr(u, 'broker', None) or '')
-        owners, staff = Group.objects.get_or_create(name=OWNERS)[0], Group.objects.get_or_create(name=STAFF)[0]
-        acct = Group.objects.get_or_create(name=ACCOUNTING)[0]
-        u.groups.remove(owners, staff, acct)
-        if role == 'owner':
-            u.groups.add(owners)
-        elif role == 'staff':
-            u.groups.add(staff)
-        elif role == 'accounting':
-            u.groups.add(acct)
-        _set_name(u, form.cleaned_data['full_name'])
-        _link_broker(u, broker)
-        u = User.objects.select_related('broker').get(pk=u.pk)
-        audit(request.user, 'Changed role', u, changes=[('Role', ROLE_NAMES[current], ROLE_NAMES[role_of(u)]),
-                                                        ('Linked broker', old_broker, str(getattr(u, 'broker', None) or '')),
-                                                        ('Name', old_name, u.get_full_name())])
-        messages.success(request, '%s is now %s.' % (u.username, ROLE_NAMES[role_of(u)]))
+        before = dict(name=u.get_full_name(), email=u.email or u.username, roles=', '.join(role_names(u)),
+                      broker=str(getattr(u, 'broker', None) or ''))
+        _set_name(u, c['full_name'])
+        if c['email'] != (u.email or u.username):
+            u.email = u.username = c['email']
+            u.save(update_fields=['email', 'username'])
+        if not form.fields['roles'].disabled:
+            _apply_roles(u, c['roles'])
+            _link_broker(u, c['broker'])
+        u = User.objects.select_related('broker').prefetch_related('groups').get(pk=u.pk)
+        after = dict(name=u.get_full_name(), email=u.email or u.username, roles=', '.join(role_names(u)),
+                     broker=str(getattr(u, 'broker', None) or ''))
+        changes = [(label, before[k], after[k]) for k, label in
+                   (('name', 'Name'), ('email', 'Email'), ('roles', 'Roles'), ('broker', 'Broker')) if before[k] != after[k]]
+        if changes:
+            audit(request.user, 'Changed person', u, changes=changes)
+        messages.success(request, 'Saved.')
         return redirect('people')
     events = AuditEvent.objects.filter(object_type='User', object_id=str(u.pk)).select_related('user')[:50]
-    return render(request, 'desk/person_role.html', dict(person=u, form=form, current=ROLE_NAMES[current], events=events))
+    auths = list(AuthorizedUser.objects.filter(profile=u).select_related('user').order_by('user__first_name', 'user__username'))
+    taken = {a.user_id for a in auths} | {u.pk}
+    candidates = [x for x in User.objects.filter(is_active=True).order_by('first_name', 'last_name', 'username') if x.pk not in taken]
+    works_as = list(AuthorizedUser.objects.filter(user=u).select_related('profile').order_by('profile__first_name', 'profile__username'))
+    return render(request, 'desk/person_role.html', dict(person=u, form=form, roles=role_names(u), is_self=is_self,
+                                                         manageable=_can_manage(request, u), events=events,
+                                                         auths=auths, candidates=candidates, works_as=works_as))
 
 
 def _set_name(u, full_name):
     full_name = (full_name or '').strip()
-    if not full_name:
-        return
     first, _, last = full_name.partition(' ')
     if (u.first_name, u.last_name) != (first, last.strip()):
         u.first_name, u.last_name = first, last.strip()
@@ -845,13 +887,86 @@ def _owner_count():
 @require_POST
 @owner_required
 def person_disable(request, pk):
+    """Archive a person (they can't sign in and move to Archived) or restore them."""
     u = get_object_or_404(User, pk=pk)
-    if u == request.user:
+    if not _can_manage(request, u):
         raise PermissionDenied
+    if u.is_active and _would_leave_no_owner(u):
+        messages.error(request, 'This is the only owner. Make someone else an owner first.')
+        return redirect('people')
     u.is_active = not u.is_active
     u.save(update_fields=['is_active'])
-    audit(request.user, 'Turned login on' if u.is_active else 'Turned login off', u, changes=[('Can sign in', 'No' if u.is_active else 'Yes', 'Yes' if u.is_active else 'No')])
+    audit(request.user, 'Restored person' if u.is_active else 'Archived person', u,
+          changes=[('Archived', 'Yes' if u.is_active else 'No', 'No' if u.is_active else 'Yes')])
+    messages.success(request, '%s %s.' % (display_name(u), 'restored' if u.is_active else 'archived'))
     return redirect('people')
+
+
+@require_POST
+@owner_required
+def person_delete(request, pk):
+    """Delete a login for good. Their history stays, without a name on it."""
+    u = get_object_or_404(User, pk=pk)
+    if not _can_manage(request, u):
+        raise PermissionDenied
+    if _would_leave_no_owner(u):
+        messages.error(request, 'This is the only owner. Make someone else an owner first.')
+        return redirect('people')
+    name = '%s (%s)' % (display_name(u), u.username)
+    audit(request.user, 'Deleted person', u, detail=name)
+    Broker.objects.filter(user=u).update(user=None)
+    u.delete()
+    messages.success(request, 'Deleted %s.' % name)
+    return redirect('people')
+
+
+@require_POST
+@login_required
+def switch_profile(request):
+    """Work as another person's profile (if they added this login as an authorized user), or switch back."""
+    from .middleware import SESSION_KEY
+    pid = request.POST.get('profile') or ''
+    current = request.session.get(SESSION_KEY)
+    if not pid:
+        if current:
+            request.session.pop(SESSION_KEY, None)
+            prev = User.objects.filter(pk=current).first()
+            if prev is not None:
+                audit(request.user, 'Stopped working as', prev, detail=display_name(prev))
+        return redirect('home')
+    a = (AuthorizedUser.objects.filter(profile_id=pid, user=request.user, profile__is_active=True,
+                                       profile__broker__isnull=False).select_related('profile').first())
+    if a is None:
+        raise PermissionDenied
+    request.session[SESSION_KEY] = a.profile_id
+    audit(request.user, 'Started working as', a.profile, detail=display_name(a.profile))
+    return redirect('home')
+
+
+@require_POST
+@owner_required
+def person_auth_add(request, pk):
+    """Let someone work as this person (their broker view, without statements or pay)."""
+    profile = get_object_or_404(User.objects.select_related('broker'), pk=pk)
+    other = User.objects.filter(pk=request.POST.get('user') or 0, is_active=True).first()
+    if getattr(profile, 'broker', None) is None:
+        messages.error(request, '%s has no broker.' % display_name(profile))
+    elif other is None or other == profile:
+        messages.error(request, 'Pick someone else.')
+    else:
+        a, made = AuthorizedUser.objects.get_or_create(profile=profile, user=other, defaults={'added_by': request.user})
+        if made:
+            audit(request.user, 'Added authorized user', profile, changes=[('Authorized user', '', display_name(other))])
+    return redirect('person_role', profile.pk)
+
+
+@require_POST
+@owner_required
+def person_auth_remove(request, pk, auth_id):
+    a = get_object_or_404(AuthorizedUser.objects.select_related('user'), pk=auth_id, profile_id=pk)
+    audit(request.user, 'Removed authorized user', a.profile, changes=[('Authorized user', display_name(a.user), '')])
+    a.delete()
+    return redirect('person_role', pk)
 
 
 @owner_required

@@ -113,3 +113,64 @@ class HomeAndListTests(TestCase):
         self.assertNotIn('<option value="processing"', page)
         self.assertIn('<option value="queue"', page)
         self.assertIn('Customer #', page)
+
+
+class PeopleTests(TestCase):
+    def setUp(self):
+        self.w = world()
+        self.owner = user('owner@x.com', OWNERS, self.w['olivia'])
+        self.staff = user('staff@x.com', STAFF)
+        self.bob = user('bob@x.com', broker=self.w['bob'])
+
+    def test_every_role_is_shown_and_can_be_set_together(self):
+        self.client.force_login(self.owner)
+        self.client.post(reverse('people'), dict(email='deepa@x.com', full_name='Deepa Gupta', roles=['owner', 'accounting']))
+        deepa = User.objects.get(username='deepa@x.com')
+        self.assertEqual(sorted(g.name for g in deepa.groups.all()), ['Accounting', 'Owners'])
+        html = self.client.get(reverse('people')).content.decode()
+        self.assertIn('Deepa Gupta', html)
+        for role in ('Owner', 'Accounting', 'Office staff', 'Broker'):
+            self.assertIn('>%s</span>' % role, html)
+        # edit: name, email and roles together
+        self.client.post(reverse('person_role', args=[self.staff.pk]),
+                         dict(full_name='Sam Staff', email='sam@x.com', roles=['staff', 'accounting']))
+        self.staff.refresh_from_db()
+        self.assertEqual((self.staff.get_full_name(), self.staff.username, self.staff.email), ('Sam Staff', 'sam@x.com', 'sam@x.com'))
+        self.assertEqual(sorted(g.name for g in self.staff.groups.all()), ['Accounting', 'Office staff'])
+
+    def test_archive_restore_and_delete(self):
+        self.client.force_login(self.owner)
+        self.client.post(reverse('person_disable', args=[self.bob.pk]))
+        self.bob.refresh_from_db()
+        self.assertFalse(self.bob.is_active)
+        self.assertIn('Archived (1)', self.client.get(reverse('people')).content.decode())
+        self.client.post(reverse('person_disable', args=[self.bob.pk]))
+        self.bob.refresh_from_db()
+        self.assertTrue(self.bob.is_active)
+        self.client.post(reverse('person_delete', args=[self.bob.pk]))
+        self.assertFalse(User.objects.filter(username='bob@x.com').exists())
+        self.w['bob'].refresh_from_db()
+        self.assertIsNone(self.w['bob'].user)                       # the broker record stays
+
+    def test_cannot_archive_or_delete_yourself_or_the_last_owner(self):
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.post(reverse('person_delete', args=[self.owner.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse('person_disable', args=[self.owner.pk])).status_code, 403)
+        admin = User.objects.create_superuser('admin@x.com', 'admin@x.com', 'pw-123456789')
+        self.assertEqual(self.client.post(reverse('person_delete', args=[admin.pk])).status_code, 403)   # owners can't touch admins
+        admin.delete()
+        other = user('o2@x.com', OWNERS)
+        self.client.force_login(other)
+        self.client.post(reverse('person_disable', args=[self.owner.pk]))   # fine: another owner remains
+        self.owner.refresh_from_db()
+        self.assertFalse(self.owner.is_active)
+        self.client.force_login(user('o3@x.com'))
+        self.assertEqual(self.client.post(reverse('person_delete', args=[other.pk])).status_code, 403)    # not an owner
+
+    def test_admin_manages_owners(self):
+        admin = User.objects.create_superuser('admin@x.com', 'admin@x.com', 'pw-123456789')
+        self.client.force_login(admin)
+        self.client.post(reverse('person_role', args=[self.owner.pk]), dict(email='owner@x.com', roles=['owner', 'accounting']))
+        self.assertEqual(sorted(g.name for g in self.owner.groups.all()), ['Accounting', 'Owners'])
+        self.client.post(reverse('person_delete', args=[self.owner.pk]))    # admin still counts as an owner
+        self.assertFalse(User.objects.filter(username='owner@x.com').exists())
