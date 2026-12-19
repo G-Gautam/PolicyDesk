@@ -174,3 +174,62 @@ class PeopleTests(TestCase):
         self.assertEqual(sorted(g.name for g in self.owner.groups.all()), ['Accounting', 'Owners'])
         self.client.post(reverse('person_delete', args=[self.owner.pk]))    # admin still counts as an owner
         self.assertFalse(User.objects.filter(username='owner@x.com').exists())
+
+
+class BookVisibilityTests(TestCase):
+    """Home and Policies: the account exec sees a policy only when the account rep isn't another broker."""
+
+    def setUp(self):
+        self.w = world()
+        self.owner = user('owner@x.com', OWNERS, self.w['olivia'])
+        self.bob = user('bob@x.com', broker=self.w['bob'])                     # Bob: parent broker of Kim
+        self.deepa = user('deepa@x.com', OWNERS)
+        self.deepa.first_name, self.deepa.last_name = 'Deepa', 'Gupta'
+        self.deepa.save()
+        self.kim_b = Broker.objects.create(name='Kim Kaur', parent=self.w['bob'])
+        Rate.objects.create(broker=self.kim_b, rate=Decimal('0.50'), effective_from=dt.date(2020, 1, 1))
+        self.kim = user('kim@x.com', broker=self.kim_b)
+        self.raj_b = Broker.objects.create(name='Raj Kumar', parent=self.w['olivia'])  # Olivia (owner) is Raj's parent
+        self.raj = user('raj@x.com', broker=self.raj_b)
+
+    def add(self, who, name):
+        self.client.force_login(who)
+        self.client.post(reverse('intake_new'), dict(client_name=name, line='Auto', kind='NBS', term_start='2026-12-03',
+                                                     premium='1000', new_insurer='Gore'))
+        return PolicyTerm.objects.get(policy__client__name=name)
+
+    def test_exec_does_not_see_policies_a_child_broker_wrote(self):
+        kims = self.add(self.kim, 'Kim Client')
+        bobs = self.add(self.bob, 'Bob Client')
+        self.assertEqual((kims.broker, kims.account_rep), (self.w['bob'], self.kim))
+        self.assertEqual((bobs.broker, bobs.account_rep), (self.w['bob'], self.deepa))
+        # Kim (the rep) sees hers
+        self.client.force_login(self.kim)
+        self.assertIn('Kim Client', self.client.get(reverse('policy_list')).content.decode())
+        self.assertIn('Kim Client', self.client.get(reverse('home')).content.decode())
+        # Bob (the exec) sees his own (Deepa is the rep) but not Kim's
+        self.client.force_login(self.bob)
+        listing = self.client.get(reverse('policy_list')).content.decode()
+        home = self.client.get(reverse('home')).content.decode()
+        self.assertIn('Bob Client', listing)
+        self.assertIn('Bob Client', home)
+        self.assertNotIn('Kim Client', listing)
+        self.assertNotIn('Kim Client', home)
+        self.assertIn('Jane Doe', listing)                                   # older policies with no rep still show
+
+    def test_exec_home_hides_child_pch_and_follow_ups(self):
+        kims = self.add(self.kim, 'Kim Client')
+        PolicyTerm.objects.filter(pk=kims.pk).update(status=PolicyTerm.FOLLOW_UP)
+        self.client.force_login(self.bob)
+        self.assertNotIn('Kim Client', self.client.get(reverse('home')).content.decode())
+        self.client.force_login(self.kim)
+        self.assertIn('Follow-up complete', self.client.get(reverse('home')).content.decode())
+
+    def test_owner_still_sees_everything_on_the_policies_page(self):
+        raj = self.add(self.raj, 'Raj Client')
+        self.assertEqual(raj.broker, self.w['olivia'])
+        self.client.force_login(self.owner)
+        self.assertIn('Raj Client', self.client.get(reverse('policy_list')).content.decode())   # all policies
+        home = self.client.get(reverse('home')).content.decode()
+        own_book = home.split('Your own book')[1] if 'Your own book' in home else home
+        self.assertNotIn('Raj Client', own_book)                                              # not in her own book

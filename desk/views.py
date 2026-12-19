@@ -24,7 +24,7 @@ from .models import (AuditEvent, AuthorizedUser, Broker, BrokerStatement, Client
                      Statement, audit, display_name, exec_and_rep, month_start)
 from .roles import (ACCOUNTING, OWNERS, STAFF, accounting_required, broker_of, can_add_policy, does_renewals,
                     is_accounting, is_office, is_owner, is_staff_only, lists_all_policies, member_required, home_required,
-                    office_required, owner_required, require, sees_all_policies, sees_statements, my_terms_q, writes_policy)
+                    office_required, owner_required, require, sees_all_policies, sees_statements, my_terms_q, book_q, writes_policy)
 from .roles import who as _who
 
 
@@ -64,9 +64,10 @@ def _writer_of(t):
 
 
 def _my_changes_q(user):
+    """PCHs that belong in someone's own book on the home page: same rule as their policies (book_q)."""
     me = broker_of(user)
-    q = Q(term__account_rep=_who(user)) | Q(requested_by=_who(user))
-    return q | Q(broker=me) if me is not None else q
+    q = book_q(user, 'term__') | Q(requested_by=_who(user))
+    return q | Q(term__isnull=True, broker=me) if me is not None else q
 
 
 def _can_open_policy(user, policy):
@@ -131,7 +132,7 @@ def home(request):
         ctx['latest'] = Statement.objects.first()
         ctx['open_count_all'] = PolicyTerm.objects.filter(status__in=PolicyTerm.OPEN).count()
     if me:
-        mine = PolicyTerm.objects.filter(my_terms_q(request.user))
+        mine = PolicyTerm.objects.filter(book_q(request.user))
         written = (mine.filter(intake_month=this_month).exclude(status__in=[PolicyTerm.EXPECTED, PolicyTerm.LOST, PolicyTerm.CANCELLED])
                    .aggregate(s=Sum('premium'), n=Count('id')))
         ctx.update(me=me, my_open=mine.filter(status__in=PolicyTerm.OPEN).count(),
@@ -159,7 +160,7 @@ def policy_list(request):
     me = broker_of(request.user)
     all_of_them = lists_all_policies(request.user)
     if not all_of_them:
-        qs = qs.filter(my_terms_q(request.user))
+        qs = qs.filter(book_q(request.user))
     f = dict(q=request.GET.get('q', '').strip(), status=request.GET.get('status', ''),
              broker=request.GET.get('broker', ''), month=request.GET.get('month', ''), line=request.GET.get('line', ''))
     if f['q']:

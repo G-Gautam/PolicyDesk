@@ -95,6 +95,20 @@ def my_terms_q(user, prefix=''):
     return q
 
 
+def book_q(user, prefix=''):
+    """What shows in someone's own book (home page and their Policies page): policy years where they are the account
+    rep, plus those where they are the account exec and the rep isn't another broker (it's the default rep, Deepa)."""
+    if not user.is_authenticated:
+        return Q(pk__in=[])
+    q = Q(**{prefix + 'account_rep': who(user)})
+    b = broker_of(user)
+    if b is not None:
+        rep_not_a_broker = (Q(**{prefix + 'account_rep__isnull': True}) | Q(**{prefix + 'account_rep__broker__isnull': True})
+                            | Q(**{prefix + 'account_rep__broker': b}))
+        q |= Q(**{prefix + 'broker': b}) & rep_not_a_broker
+    return q
+
+
 def writes_policy(user, term):
     """Is this person the account exec or the account rep on this policy year?"""
     b = broker_of(user)
